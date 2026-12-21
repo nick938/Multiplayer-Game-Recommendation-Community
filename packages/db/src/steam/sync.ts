@@ -350,9 +350,14 @@ export async function syncSteamCatalog(db: MgcDatabase): Promise<{
   skipped: number
 }> {
   const dict = await ensureDictionaries(db)
-  const [chartGames, multiplayerIds] = await Promise.all([loadActiveChartGames(), loadMultiplayerAppIds()])
-  const candidates = chartGames.filter((game) => multiplayerIds.has(game.appId))
-  console.log(`active chart games=${chartGames.length}, multiplayer intersection=${candidates.length}`)
+  const chartGames = await loadActiveChartGames()
+  const cachedMpIds = readCache<number[]>('multiplayer-ids.json')
+  const candidates = cachedMpIds
+    ? chartGames.filter((game) => new Set(cachedMpIds).has(game.appId))
+    : chartGames
+  console.log(
+    `active chart games=${chartGames.length}, candidates=${candidates.length}${cachedMpIds ? ' (cached mp filter)' : ' (filtering via IStoreBrowseService)'}`,
+  )
 
   const existing = await db
     .select({
@@ -391,7 +396,11 @@ export async function syncSteamCatalog(db: MgcDatabase): Promise<{
     let zhById: Map<number, SteamAppDetails | null>
     try {
       enById = await loadBrowseDetails(appIds, 'english', tagNames)
-      zhById = await loadBrowseDetails(appIds, 'schinese', tagNames)
+      const mpAppIds = appIds.filter((id) => {
+        const en = enById.get(id)
+        return Boolean(en && isMultiplayer(en))
+      })
+      zhById = mpAppIds.length > 0 ? await loadBrowseDetails(mpAppIds, 'schinese', tagNames) : new Map()
     } catch (error) {
       failedBatches++
       processed += batch.length
@@ -442,7 +451,7 @@ export async function syncSteamCatalog(db: MgcDatabase): Promise<{
 
       const en = enById.get(chart.appId) ?? null
       const zh = zhById.get(chart.appId) ?? null
-      if (!en || (en.categories && en.categories.length > 0 && !isMultiplayer(en))) {
+      if (!en || !isMultiplayer(en)) {
         skipped++
         processed++
         continue
