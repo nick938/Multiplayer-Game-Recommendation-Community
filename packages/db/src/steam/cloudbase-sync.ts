@@ -26,6 +26,10 @@ const OS_LABELS: Record<string, string> = {
 export type CloudBaseScope = 'production' | 'development'
 
 export interface CloudBaseSyncOptions {
+  /** Option A (recommended for WeChat CloudBase): HTTP trigger URL + shared SYNC_TOKEN */
+  syncUrl?: string
+  syncToken?: string
+  /** Option B (Tencent Cloud CAM credentials): @cloudbase/node-sdk */
   envId?: string
   secretId?: string
   secretKey?: string
@@ -376,6 +380,41 @@ function mergeIntoExisting(
   return patch
 }
 
+async function postSyncBatch(
+  syncUrl: string,
+  syncToken: string,
+  body: Record<string, unknown>,
+  attempts = 4,
+): Promise<Record<string, unknown>> {
+  let lastError: unknown
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      const response = await fetch(syncUrl, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${syncToken}`,
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(55_000),
+      })
+      const text = await response.text()
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${text.slice(0, 300)}`)
+      }
+      const parsed = JSON.parse(text) as Record<string, unknown>
+      if (parsed.ok === false) {
+        throw new Error(`syncGames error: ${String(parsed.error || text)}`)
+      }
+      return parsed
+    } catch (error) {
+      lastError = error
+      await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)))
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Failed to POST to syncGames cloud function')
+}
+
 export async function syncCatalogToCloudBase(
   db: MgcDatabase,
   options: CloudBaseSyncOptions = {},
@@ -388,6 +427,8 @@ export async function syncCatalogToCloudBase(
   uploadedIndex: boolean
 }> {
   const scope: CloudBaseScope = options.scope === 'development' ? 'development' : 'production'
+  const syncUrl = options.syncUrl || process.env.TCB_SYNC_URL
+  const syncToken = options.syncToken || process.env.TCB_SYNC_TOKEN
   const envId = options.envId || process.env.TCB_ENV_ID || DEFAULT_ENV_ID
   const secretId = options.secretId || process.env.TCB_SECRET_ID
   const secretKey = options.secretKey || process.env.TCB_SECRET_KEY
@@ -400,13 +441,14 @@ export async function syncCatalogToCloudBase(
   fs.mkdirSync(CACHE_DIR, { recursive: true })
   const localIndexPath = path.join(CACHE_DIR, 'miniprogram-search-index.json')
   const localGamesPath = path.join(CACHE_DIR, 'cloudbase-games.jsonl')
-  const indexPayload = JSON.stringify({
+  const indexObject = {
     version: 1,
     scope,
     generatedAt: new Date().toISOString(),
     count: index.length,
     games: index,
-  })
+  }
+  const indexPayload = JSON.stringify(indexObject)
   fs.writeFileSync(localIndexPath, indexPayload)
 
   if (options.dryRun) {
@@ -426,8 +468,53 @@ export async function syncCatalogToCloudBase(
     }
   }
 
+  // Option A (preferred for WeChat CloudBase): POST batches to syncGames HTTP cloud function
+  if (syncUrl && syncToken) {
+    const batchSize = 50
+    let created = 0
+    let updated = 0
+    let skipped = 0
+    console.log(`[cloudbase http] scope=${scope} total=${docs.length} batchSize=${batchSize}`)
+
+    for (let offset = 0; offset < docs.length; offset += batchSize) {
+      const batch = docs.slice(offset, offset + batchSize)
+      const res = await postSyncBatch(syncUrl, syncToken, {
+        action: 'upsert',
+        scope,
+        forceUpdate: options.forceUpdate === true,
+        games: batch,
+      })
+      created += Number(res.created || 0)
+      updated += Number(res.updated || 0)
+      skipped += Number(res.skipped || 0)
+      if ((offset + batch.length) % 250 === 0 || offset + batch.length === docs.length) {
+        console.log(
+          `[cloudbase http] progress ${offset + batch.length}/${docs.length} created=${created} updated=${updated} skipped=${skipped}`,
+        )
+      }
+    }
+
+    const fin = await postSyncBatch(syncUrl, syncToken, {
+      action: 'finalize',
+      scope,
+      bumpMeta: created > 0 || updated > 0,
+      searchIndex: indexObject,
+    })
+    console.log(
+      `[cloudbase http] done created=${created} updated=${updated} skipped=${skipped} version=${String(fin.version)} index=${String(fin.cloudIndexPath || cloudIndexPath)}`,
+    )
+    return {
+      total: docs.length,
+      created,
+      updated,
+      skipped,
+      indexPath: String(fin.cloudIndexPath || cloudIndexPath),
+      uploadedIndex: Boolean(fin.uploadedIndex),
+    }
+  }
+
   if (!secretId || !secretKey) {
-    throw new Error('TCB_SECRET_ID and TCB_SECRET_KEY are required to sync to CloudBase.')
+    throw new Error('Either (TCB_SYNC_URL + TCB_SYNC_TOKEN) or (TCB_SECRET_ID + TCB_SECRET_KEY) is required to sync to CloudBase.')
   }
 
   const cloudbaseModule = await import('@cloudbase/node-sdk')
