@@ -13,9 +13,11 @@
     "generate": "drizzle-kit generate",
     "embed": "node scripts/embed-migrations.mjs",
     "seed": "tsx src/seed/main.ts",
-    "sync:steam": "tsx src/steam/main.ts"
+    "sync:steam": "tsx src/steam/main.ts",
+    "sync:cloudbase": "tsx src/steam/cloudbase-main.ts"
   },
   "dependencies": {
+    "@cloudbase/node-sdk": "^4.2.3",
     "@electric-sql/pglite": "^0.5.8",
     "@mgc/domain": "workspace:*",
     "@neondatabase/serverless": "^1.1.0",

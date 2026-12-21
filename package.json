@@ -20,7 +20,8 @@
     "db:generate": "pnpm --filter @mgc/db generate",
     "db:embed": "pnpm --filter @mgc/db embed",
     "db:seed": "pnpm --filter @mgc/db seed",
-    "db:sync-steam": "pnpm --filter @mgc/db sync:steam"
+    "db:sync-steam": "pnpm --filter @mgc/db sync:steam",
+    "db:sync-cloudbase": "pnpm --filter @mgc/db sync:cloudbase"
   },
   "devDependencies": {
     "typescript": "^5.9.2"

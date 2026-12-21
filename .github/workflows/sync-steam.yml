@@ -11,6 +11,14 @@ on:
         required: false
         type: boolean
         default: false
+      tcb_scope:
+        description: '同步到小程序云开发的环境（production 或 development）'
+        required: false
+        type: choice
+        options:
+          - production
+          - development
+        default: production
 
 concurrency:
   group: sync-steam-catalog
@@ -58,3 +66,14 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: pnpm db:sync-steam
+
+      - name: Sync catalog into WeChat CloudBase
+        if: ${{ secrets.TCB_SECRET_ID != '' && secrets.TCB_SECRET_KEY != '' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TCB_ENV_ID: ${{ secrets.TCB_ENV_ID || 'cloud1-d9gniyjzh4e2ffb1c' }}
+          TCB_SECRET_ID: ${{ secrets.TCB_SECRET_ID }}
+          TCB_SECRET_KEY: ${{ secrets.TCB_SECRET_KEY }}
+          TCB_SCOPE: ${{ inputs.tcb_scope || 'production' }}
+          TCB_FORCE_UPDATE: ${{ env.STEAM_REFRESH_DETAILS || '0' }}
+        run: pnpm db:sync-cloudbase
