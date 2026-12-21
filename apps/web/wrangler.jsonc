@@ -25,6 +25,11 @@
   },
   // 显式保留 workers.dev 地址作为备用入口（加了 routes 后 wrangler 默认会关掉它）
   "workers_dev": true,
+  // 固定后端执行位置到 AWS 新加坡（ap-southeast-1），与迁移后的 Neon 新加坡库同区低延迟
+  "placement": {
+    "mode": "targeted",
+    "region": "aws:ap-southeast-1"
+  },
   "observability": {
     "enabled": true
   }

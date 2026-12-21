@@ -16,10 +16,10 @@ GitHub（单一代码库）
       │  push main → Cloudflare Workers Builds：构建 OpenNext 产物 → wrangler deploy
       │             （GitHub Actions 并行跑单测 / typecheck / 真实构建，只校验不部署）
       ▼
-Cloudflare Workers（Next.js 16 经 OpenNext 适配，静态资源走 Workers Assets）
+Cloudflare Workers（Next.js 16 经 OpenNext 适配，placement 固定 `aws:ap-southeast-1` 新加坡）
       │  每条查询 = 一次 HTTPS 请求（@neondatabase/serverless HTTP SQL API）
       ▼
-Neon PostgreSQL（项目 green-breeze-49108960，us-east-1）
+Neon PostgreSQL（目标区域：aws-ap-southeast-1 新加坡；旧库 green-breeze-49108960 在 us-east-1）
 ```
 
 ## 为什么是 Neon HTTP 驱动（关键约束）
