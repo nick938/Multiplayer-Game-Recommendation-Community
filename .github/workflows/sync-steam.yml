@@ -68,12 +68,17 @@ jobs:
         run: pnpm db:sync-steam
 
       - name: Sync catalog into WeChat CloudBase
-        if: ${{ secrets.TCB_SECRET_ID != '' && secrets.TCB_SECRET_KEY != '' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          TCB_ENV_ID: ${{ secrets.TCB_ENV_ID || 'cloud1-d9gniyjzh4e2ffb1c' }}
+          TCB_ENV_ID: ${{ secrets.TCB_ENV_ID }}
           TCB_SECRET_ID: ${{ secrets.TCB_SECRET_ID }}
           TCB_SECRET_KEY: ${{ secrets.TCB_SECRET_KEY }}
           TCB_SCOPE: ${{ inputs.tcb_scope || 'production' }}
           TCB_FORCE_UPDATE: ${{ env.STEAM_REFRESH_DETAILS || '0' }}
-        run: pnpm db:sync-cloudbase
+        run: |
+          if [ -z "$TCB_SECRET_ID" ] || [ -z "$TCB_SECRET_KEY" ]; then
+            echo "TCB_SECRET_ID / TCB_SECRET_KEY not configured; skipping CloudBase sync."
+            exit 0
+          fi
+          export TCB_ENV_ID="${TCB_ENV_ID:-cloud1-d9gniyjzh4e2ffb1c}"
+          pnpm db:sync-cloudbase
