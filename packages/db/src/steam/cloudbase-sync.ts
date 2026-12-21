@@ -5,6 +5,9 @@ import { eq, isNotNull, and } from 'drizzle-orm'
 import type { MgcDatabase } from '../client'
 import * as t from '../schema'
 import { mapPool } from './http'
+import curatedAliasesJson from './curated-aliases.json' with { type: 'json' }
+
+const CURATED_ALIASES = curatedAliasesJson as Record<string, string[]>
 
 const DEFAULT_ENV_ID = 'cloud1-d9gniyjzh4e2ffb1c'
 const CACHE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.steam-cache')
@@ -208,7 +211,9 @@ export async function buildCloudBasePayload(db: MgcDatabase): Promise<{
     const preferredName = (zh?.name || row.name).trim().slice(0, NAME_MAX)
     if (!preferredName) continue
 
+    const curated = CURATED_ALIASES[String(appId)] ?? []
     const aliases = normalizeAliases([
+      ...curated,
       ...(row.aliases ?? []),
       row.name !== preferredName ? row.name : null,
       en?.name && en.name !== preferredName ? en.name : null,
@@ -470,7 +475,7 @@ export async function syncCatalogToCloudBase(
 
   // Option A (preferred for WeChat CloudBase): POST batches to syncGames HTTP cloud function
   if (syncUrl && syncToken) {
-    const batchSize = 50
+    const batchSize = 100
     let created = 0
     let updated = 0
     let skipped = 0
