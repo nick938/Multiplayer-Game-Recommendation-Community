@@ -1,0 +1,60 @@
+name: Sync Steam Catalog
+
+on:
+  # 每天 UTC 20:00（北京时间次日 04:00），避开高峰并紧跟 Steam 每日特惠刷新
+  schedule:
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+    inputs:
+      refresh_all:
+        description: '清空详情缓存，强制全量刷新价格/截图/描述'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: sync-steam-catalog
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Restore Steam cache
+        uses: actions/cache@v4
+        with:
+          path: packages/db/.steam-cache
+          key: steam-cache-${{ github.run_id }}
+          restore-keys: |
+            steam-cache-
+
+      - name: Refresh dynamic Steam lists
+        shell: bash
+        run: |
+          mkdir -p packages/db/.steam-cache
+          # 每次都重抓活跃榜单，保证在线人数和新增热门游戏是最新的
+          rm -f packages/db/.steam-cache/charts-active.json
+          # 每周日（UTC 0 / date +%u = 7）或手动勾全量时，刷新多人游戏 ID 列表与详情/价格缓存
+          if [ "${{ inputs.refresh_all }}" = "true" ] || [ "$(date -u +%u)" = "7" ]; then
+            echo "Weekly / manual full refresh: clearing multiplayer-ids and details cache"
+            rm -f packages/db/.steam-cache/multiplayer-ids.json
+            rm -f packages/db/.steam-cache/details-*.json
+            echo "STEAM_REFRESH_DETAILS=1" >> "$GITHUB_ENV"
+          fi
+
+      - name: Sync Steam catalog into Neon
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: pnpm db:sync-steam

@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { GENRE_IDS, PLATFORM_FAMILIES, PLATFORM_IDS, TAG_IDS } from '@mgc/domain'
 import type { MgcDatabase } from '../client'
 import * as t from '../schema'
@@ -375,6 +375,7 @@ export async function syncSteamCatalog(db: MgcDatabase): Promise<{
     .where(eq(t.gameLocalizations.locale, 'en'))
   const hasLocalization = new Set(localizedRows.map((row) => row.gameId))
 
+  const forceDetailRefresh = process.env.STEAM_REFRESH_DETAILS === '1'
   let imported = 0
   let updatedExisting = 0
   let skipped = 0
@@ -411,6 +412,7 @@ export async function syncSteamCatalog(db: MgcDatabase): Promise<{
       en: SteamAppDetails
       zh: SteamAppDetails | null
     }> = []
+    const playerUpdates: Array<{ id: number; players: number }> = []
     const creates: Array<{
       slug: string
       name: string
@@ -449,13 +451,16 @@ export async function syncSteamCatalog(db: MgcDatabase): Promise<{
       const matched = bySteamId.get(chart.appId) ?? byName.get(normalizeName(en.name ?? chart.name))
       if (matched) {
         const needsBackfill = !hasLocalization.has(matched.id)
-        const needsDetailUpdate = !matched.coverUrl || matched.steamAppId == null
+        const needsDetailUpdate = forceDetailRefresh || !matched.coverUrl || matched.steamAppId == null
         const needsPlayerUpdate = matched.currentPlayers !== currentPlayers
-        if (needsDetailUpdate || needsPlayerUpdate) {
+        if (needsDetailUpdate) {
           const aliases = mergeAliases(matched.aliases, [en.name, zh?.name, chart.name])
           updates.push({ id: matched.id, appId: chart.appId, players: currentPlayers, aliases, en, zh })
           matched.aliases = aliases
           matched.steamAppId = chart.appId
+          matched.currentPlayers = currentPlayers
+        } else if (needsPlayerUpdate) {
+          playerUpdates.push({ id: matched.id, players: currentPlayers })
           matched.currentPlayers = currentPlayers
         }
         if (needsBackfill) {
@@ -477,6 +482,20 @@ export async function syncSteamCatalog(db: MgcDatabase): Promise<{
         creates.push({ slug, name, aliases, en, zh, chart, currentPlayers })
       }
       processed++
+    }
+
+    if (playerUpdates.length > 0) {
+      await db.execute(sql`
+        update ${t.games} as g
+        set current_players = v.current_players,
+            steam_synced_at = ${now.toISOString()}::timestamptz,
+            updated_at = ${now.toISOString()}::timestamptz
+        from (values ${sql.join(
+          playerUpdates.map((row) => sql`(${row.id}::int, ${row.players}::int)`),
+          sql`, `,
+        )}) as v(id, current_players)
+        where g.id = v.id
+      `)
     }
 
     if (updates.length > 0) {
