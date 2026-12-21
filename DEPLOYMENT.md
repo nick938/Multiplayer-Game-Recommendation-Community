@@ -19,7 +19,7 @@ GitHub（单一代码库）
 Cloudflare Workers（Next.js 16 经 OpenNext 适配，placement 固定 `aws:ap-southeast-1` 新加坡）
       │  每条查询 = 一次 HTTPS 请求（@neondatabase/serverless HTTP SQL API）
       ▼
-Neon PostgreSQL（目标区域：aws-ap-southeast-1 新加坡；旧库 green-breeze-49108960 在 us-east-1）
+Neon PostgreSQL（项目 coopfinder-sg / mute-lake-29983604，aws-ap-southeast-1 新加坡）
 ```
 
 ## 为什么是 Neon HTTP 驱动（关键约束）
