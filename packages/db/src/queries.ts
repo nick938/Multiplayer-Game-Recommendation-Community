@@ -458,22 +458,231 @@ export async function loadGameBySlug(
   return entry ?? null
 }
 
+export interface GameCardItem {
+  id: number
+  slug: string
+  name: string
+  displayName: string
+  shortDescription: string | null
+  coverHue: number
+  iconUrl: string | null
+  coverUrl: string | null
+  isFree: boolean | null
+  price: GamePriceInfo | null
+  maxOnlinePlayers: number | null
+  platforms: PlatformId[]
+  hasCrossplay: boolean
+  communityRating: number | null
+}
+
+const PUBLIC_CACHE_TTL_MS = 60_000
+const PUBLIC_CACHE_MAX = 120
+const publicCache = new Map<string, { expiresAt: number; value: unknown }>()
+
+async function cachedPublic<T>(key: string, load: () => Promise<T>): Promise<T> {
+  const now = Date.now()
+  const hit = publicCache.get(key)
+  if (hit && hit.expiresAt > now) {
+    return hit.value as T
+  }
+  const value = await load()
+  if (publicCache.size >= PUBLIC_CACHE_MAX) {
+    const oldest = publicCache.keys().next().value
+    if (oldest !== undefined) publicCache.delete(oldest)
+  }
+  publicCache.set(key, { expiresAt: now + PUBLIC_CACHE_TTL_MS, value })
+  return value
+}
+
 export async function getCatalogStats(db: MgcDatabase): Promise<{ games: number; crossplayFacts: number }> {
-  const [[gameRow], [ruleRow]] = await Promise.all([
-    db.select({ games: sql<number>`count(*)::int` }).from(t.games).where(eq(t.games.published, true)),
-    db.select({ facts: sql<number>`count(*)::int` }).from(t.crossplayRules),
-  ])
-  return { games: gameRow?.games ?? 0, crossplayFacts: ruleRow?.facts ?? 0 }
+  return cachedPublic('stats', async () => {
+    const [[gameRow], [ruleRow]] = await Promise.all([
+      db.select({ games: sql<number>`count(*)::int` }).from(t.games).where(eq(t.games.published, true)),
+      db.select({ facts: sql<number>`count(*)::int` }).from(t.crossplayRules),
+    ])
+    return { games: gameRow?.games ?? 0, crossplayFacts: ruleRow?.facts ?? 0 }
+  })
 }
 
 export async function loadFeaturedGames(db: MgcDatabase, locale: string, limit = 8): Promise<CatalogEntry[]> {
-  const rows = await db
-    .select({ id: t.games.id })
-    .from(t.games)
-    .where(and(eq(t.games.published, true), eq(t.games.featured, true)))
-    .orderBy(desc(t.games.popularity), asc(t.games.name))
-    .limit(limit)
-  return loadCatalog(db, locale, { gameIds: rows.map((row) => row.id), includeDescriptions: false })
+  return cachedPublic(`featured:${locale}:${limit}`, async () => {
+    const rows = await db
+      .select({ id: t.games.id })
+      .from(t.games)
+      .where(and(eq(t.games.published, true), eq(t.games.featured, true)))
+      .orderBy(desc(t.games.popularity), asc(t.games.name))
+      .limit(limit)
+    return loadCatalog(db, locale, { gameIds: rows.map((row) => row.id), includeDescriptions: false })
+  })
+}
+
+/**
+ * Single-query paginated card listing for `/games`.
+ * Collapses the former 11 Neon HTTP round-trips (3 sequential waves) into 1 query
+ * with a short in-isolate TTL cache for public catalog traffic.
+ */
+export async function listGameCards(
+  db: MgcDatabase,
+  locale: string,
+  filters: GameListFilters,
+): Promise<{ entries: GameCardItem[]; total: number; page: number; pageSize: number }> {
+  const pageSize = Math.min(Math.max(filters.pageSize ?? 24, 1), 48)
+  const page = Math.max(filters.page ?? 1, 1)
+  const q = filters.q?.trim() ?? ''
+  const cacheKey = `cards:${locale}:${q}:${filters.platform ?? ''}:${filters.genre ?? ''}:${filters.players ?? ''}:${filters.crossplayOnly ? 1 : 0}:${page}:${pageSize}`
+
+  return cachedPublic(cacheKey, async () => {
+    const chain = localizationChain(locale)
+    const chainSql = sql.join(chain.map((code) => sql`${code}`), sql`, `)
+    const localeRank = sql`array_position(ARRAY[${chainSql}]::text[], gl.locale)`
+    const conditions = [sql`g.published = true`]
+
+    if (q) {
+      const pattern = `%${q.replace(/[%_]/g, '\\$&')}%`
+      conditions.push(sql`(
+        g.name ilike ${pattern}
+        or g.aliases::text ilike ${pattern}
+        or exists (
+          select 1 from game_localizations gl
+          where gl.game_id = g.id
+            and gl.locale in (${chainSql})
+            and gl.name ilike ${pattern}
+        )
+      )`)
+    }
+    if (filters.platform) {
+      conditions.push(sql`exists (
+        select 1 from game_platforms gp
+        inner join platforms p on p.id = gp.platform_id
+        where gp.game_id = g.id and p.slug = ${filters.platform}
+      )`)
+    }
+    if (filters.genre) {
+      conditions.push(sql`exists (
+        select 1 from game_genres gg
+        inner join genres ge on ge.id = gg.genre_id
+        where gg.game_id = g.id and ge.slug = ${filters.genre}
+      )`)
+    }
+    if (filters.players != null && Number.isFinite(filters.players)) {
+      conditions.push(sql`exists (
+        select 1 from game_coop_profiles cp
+        where cp.game_id = g.id and cp.max_online_players >= ${filters.players}
+      )`)
+    }
+    if (filters.crossplayOnly) {
+      conditions.push(sql`exists (
+        select 1 from crossplay_rules cr
+        where cr.game_id = g.id and cr.status = 'SUPPORTED'
+      )`)
+    }
+
+    const whereSql = sql.join(conditions, sql` and `)
+    const offset = (page - 1) * pageSize
+
+    const raw = await db.execute(sql`
+      with matched as (
+        select g.id, count(*) over()::int as total
+        from games g
+        where ${whereSql}
+        order by g.popularity desc, g.name asc
+        limit ${pageSize}
+        offset ${offset}
+      )
+      select
+        m.total,
+        g.id,
+        g.slug,
+        g.name,
+        g.cover_hue,
+        g.icon_url,
+        g.cover_url,
+        g.is_free,
+        g.price,
+        g.editor_rating,
+        (
+          select gl.name
+          from game_localizations gl
+          where gl.game_id = g.id and gl.locale in (${chainSql}) and gl.name is not null
+          order by ${localeRank} asc
+          limit 1
+        ) as display_name,
+        (
+          select gl.short_description
+          from game_localizations gl
+          where gl.game_id = g.id and gl.locale in (${chainSql}) and gl.short_description is not null
+          order by ${localeRank} asc
+          limit 1
+        ) as short_description,
+        (
+          select cp.max_online_players
+          from game_coop_profiles cp
+          where cp.game_id = g.id
+          limit 1
+        ) as max_online_players,
+        coalesce((
+          select array_agg(p.slug order by p.sort_order asc)
+          from game_platforms gp
+          inner join platforms p on p.id = gp.platform_id
+          where gp.game_id = g.id
+        ), array[]::text[]) as platforms,
+        exists (
+          select 1 from crossplay_rules cr
+          where cr.game_id = g.id and cr.status = 'SUPPORTED'
+        ) as has_crossplay,
+        (
+          select avg(r.overall)::float
+          from ratings r
+          where r.game_id = g.id
+        ) as rating_avg,
+        (
+          select count(*)::int
+          from ratings r
+          where r.game_id = g.id
+        ) as rating_count
+      from matched m
+      inner join games g on g.id = m.id
+      order by g.popularity desc, g.name asc
+    `)
+
+    const rows = (Array.isArray(raw) ? raw : ((raw as { rows?: unknown[] }).rows ?? [])) as Array<Record<string, unknown>>
+    const total = rows.length > 0 ? Number(rows[0]!.total ?? 0) : 0
+    const entries: GameCardItem[] = rows.map((row) => {
+      const ratingCount = Number(row.rating_count ?? 0)
+      const ratingAvg = row.rating_avg != null ? Number(row.rating_avg) : null
+      const editorRating = row.editor_rating != null ? Number(row.editor_rating) : null
+      const communityRating =
+        ratingCount >= EDITOR_OVERRIDE_THRESHOLD && ratingAvg != null
+          ? Math.round(ratingAvg * 10) / 10
+          : editorRating
+      return {
+        id: Number(row.id),
+        slug: String(row.slug),
+        name: String(row.name),
+        displayName: (row.display_name as string | null) ?? String(row.name),
+        shortDescription: (row.short_description as string | null) ?? null,
+        coverHue: Number(row.cover_hue ?? 220),
+        iconUrl: (row.icon_url as string | null) ?? null,
+        coverUrl: (row.cover_url as string | null) ?? null,
+        isFree: (row.is_free as boolean | null) ?? null,
+        price: (row.price as GamePriceInfo | null) ?? null,
+        maxOnlinePlayers: row.max_online_players != null ? Number(row.max_online_players) : null,
+        platforms: (Array.isArray(row.platforms) ? row.platforms : []) as PlatformId[],
+        hasCrossplay: Boolean(row.has_crossplay),
+        communityRating,
+      }
+    })
+
+    // If page > 1 returns 0 rows (e.g. out-of-range page), return exact total via a quick count fallback
+    if (entries.length === 0 && page > 1) {
+      const [countRow] = await db.execute(sql`select count(*)::int as total from games g where ${whereSql}`).then((res) =>
+        Array.isArray(res) ? res : ((res as { rows?: unknown[] }).rows ?? []),
+      ) as Array<{ total?: number }>
+      return { entries: [], total: Number(countRow?.total ?? 0), page, pageSize }
+    }
+
+    return { entries, total, page, pageSize }
+  })
 }
 
 export interface GameIndexEntry {

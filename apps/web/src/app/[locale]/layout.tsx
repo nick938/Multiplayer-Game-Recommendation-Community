@@ -35,6 +35,10 @@ export default async function LocaleLayout({ children, params }: Props) {
 
   return (
     <html lang={locale}>
+      <head>
+        <link rel="dns-prefetch" href="https://shared.fastly.steamstatic.com" />
+        <link rel="preconnect" href="https://shared.fastly.steamstatic.com" crossOrigin="anonymous" />
+      </head>
       <body className="min-h-dvh">
         <NextIntlClientProvider>
           <Header />

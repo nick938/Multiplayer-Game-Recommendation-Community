@@ -10,6 +10,7 @@
  */
 import {
   boolean,
+  index,
   integer,
   jsonb,
   pgEnum,
@@ -20,6 +21,7 @@ import {
   timestamp,
   unique,
 } from 'drizzle-orm/pg-core'
+import { desc, asc, sql } from 'drizzle-orm'
 
 export const crossplayStatusEnum = pgEnum('crossplay_status', [
   'SUPPORTED',
@@ -162,7 +164,14 @@ export const games = pgTable('games', {
   steamSyncedAt: timestamp('steam_synced_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-})
+}, (t) => [
+  index('games_published_pop_name_idx')
+    .on(desc(t.popularity), asc(t.name))
+    .where(sql`${t.published} = true`),
+  index('games_published_featured_pop_idx')
+    .on(desc(t.popularity), asc(t.name))
+    .where(sql`${t.published} = true and ${t.featured} = true`),
+])
 
 export const gameLocalizations = pgTable(
   'game_localizations',
@@ -178,7 +187,10 @@ export const gameLocalizations = pgTable(
     supportedLanguages: text('supported_languages'),
     seoTitle: text('seo_title'),
   },
-  (t) => [unique('game_localizations_game_locale').on(t.gameId, t.locale)],
+  (t) => [
+    unique('game_localizations_game_locale').on(t.gameId, t.locale),
+    index('game_localizations_locale_game_idx').on(t.locale, t.gameId),
+  ],
 )
 
 export const gamePlatforms = pgTable(
@@ -191,7 +203,10 @@ export const gamePlatforms = pgTable(
       .notNull()
       .references(() => platforms.id, { onDelete: 'cascade' }),
   },
-  (t) => [unique('game_platforms_game_platform').on(t.gameId, t.platformId)],
+  (t) => [
+    unique('game_platforms_game_platform').on(t.gameId, t.platformId),
+    index('game_platforms_platform_game_idx').on(t.platformId, t.gameId),
+  ],
 )
 
 export const gameGenres = pgTable(
@@ -204,7 +219,10 @@ export const gameGenres = pgTable(
       .notNull()
       .references(() => genres.id, { onDelete: 'cascade' }),
   },
-  (t) => [unique('game_genres_game_genre').on(t.gameId, t.genreId)],
+  (t) => [
+    unique('game_genres_game_genre').on(t.gameId, t.genreId),
+    index('game_genres_genre_game_idx').on(t.genreId, t.gameId),
+  ],
 )
 
 export const gameTags = pgTable(
@@ -277,7 +295,10 @@ export const crossplayRules = pgTable(
     verifiedBy: text('verified_by'),
     confidence: confidenceEnum('confidence').notNull().default('editor'),
   },
-  (t) => [unique('crossplay_rules_game_pair').on(t.gameId, t.platformAId, t.platformBId)],
+  (t) => [
+    unique('crossplay_rules_game_pair').on(t.gameId, t.platformAId, t.platformBId),
+    index('crossplay_rules_game_status_idx').on(t.gameId, t.status),
+  ],
 )
 
 export const crossSaveRules = pgTable(

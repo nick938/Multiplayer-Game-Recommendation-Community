@@ -1,5 +1,5 @@
 import { getTranslations } from 'next-intl/server'
-import { getDb, listGames } from '@mgc/db'
+import { getDb, listGameCards } from '@mgc/db'
 import { PLATFORM_IDS, GENRE_IDS, type PlatformId, type GenreId } from '@mgc/domain'
 import { GameCard } from '@/components/game-card'
 import { Link } from '@/i18n/navigation'
@@ -32,7 +32,7 @@ export default async function GamesPage({
   const crossplayOnly = sp.crossplay === '1'
   const page = sp.page ? Number(sp.page) : 1
 
-  const result = await listGames(db, locale, {
+  const result = await listGameCards(db, locale, {
     q: sp.q,
     platform,
     genre,
@@ -106,8 +106,8 @@ export default async function GamesPage({
         <p className="py-16 text-center text-zinc-400">{t('empty')}</p>
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {result.entries.map((entry) => (
-            <GameCard key={entry.id} entry={entry} />
+          {result.entries.map((entry, idx) => (
+            <GameCard key={entry.id} entry={entry} priority={idx < 4} />
           ))}
         </div>
       )}
