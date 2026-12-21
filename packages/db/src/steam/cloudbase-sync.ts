@@ -399,6 +399,7 @@ export async function syncCatalogToCloudBase(
   const { docs, index } = await buildCloudBasePayload(db)
   fs.mkdirSync(CACHE_DIR, { recursive: true })
   const localIndexPath = path.join(CACHE_DIR, 'miniprogram-search-index.json')
+  const localGamesPath = path.join(CACHE_DIR, 'cloudbase-games.jsonl')
   const indexPayload = JSON.stringify({
     version: 1,
     scope,
@@ -409,7 +410,12 @@ export async function syncCatalogToCloudBase(
   fs.writeFileSync(localIndexPath, indexPayload)
 
   if (options.dryRun) {
-    console.log(`[cloudbase dry-run] scope=${scope} games=${docs.length} indexBytes=${Buffer.byteLength(indexPayload)}`)
+    const jsonl = docs.map((doc) => JSON.stringify(doc)).join('\n') + '\n'
+    fs.writeFileSync(localGamesPath, jsonl)
+    console.log(
+      `[cloudbase dry-run] scope=${scope} games=${docs.length} jsonlBytes=${Buffer.byteLength(jsonl)} indexBytes=${Buffer.byteLength(indexPayload)}`,
+    )
+    console.log(`[cloudbase dry-run] exported:\n  - ${localGamesPath}\n  - ${localIndexPath}`)
     return {
       total: docs.length,
       created: 0,
