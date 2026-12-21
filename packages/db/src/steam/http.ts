@@ -4,7 +4,7 @@ export async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-export async function fetchText(url: string, attempts = 5): Promise<string> {
+export async function fetchText(url: string, attempts = 8): Promise<string> {
   let lastError: unknown
   for (let attempt = 0; attempt < attempts; attempt++) {
     try {
@@ -13,7 +13,7 @@ export async function fetchText(url: string, attempts = 5): Promise<string> {
         signal: AbortSignal.timeout(25_000),
       })
       if (response.status === 429 || response.status >= 500) {
-        await sleep(1000 * (attempt + 1) * 2)
+        await sleep(Math.min(1000 * (attempt + 1) * 2, 12000))
         continue
       }
       if (!response.ok) {
@@ -22,13 +22,13 @@ export async function fetchText(url: string, attempts = 5): Promise<string> {
       return await response.text()
     } catch (error) {
       lastError = error
-      await sleep(800 * (attempt + 1))
+      await sleep(Math.min(1000 * (attempt + 1) * 2, 12000))
     }
   }
   throw lastError instanceof Error ? lastError : new Error(`Failed to fetch ${url}`)
 }
 
-export async function fetchJson<T>(url: string, attempts = 5): Promise<T> {
+export async function fetchJson<T>(url: string, attempts = 8): Promise<T> {
   const text = await fetchText(url, attempts)
   return JSON.parse(text) as T
 }

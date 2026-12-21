@@ -361,6 +361,8 @@ export async function syncSteamCatalog(db: MgcDatabase): Promise<{
       name: t.games.name,
       aliases: t.games.aliases,
       steamAppId: t.games.steamAppId,
+      coverUrl: t.games.coverUrl,
+      currentPlayers: t.games.currentPlayers,
       featured: t.games.featured,
     })
     .from(t.games)
@@ -376,6 +378,7 @@ export async function syncSteamCatalog(db: MgcDatabase): Promise<{
   let imported = 0
   let updatedExisting = 0
   let skipped = 0
+  let failedBatches = 0
   let processed = 0
   const tagNames = await loadTagNames()
   const batchSize = 40
@@ -383,10 +386,21 @@ export async function syncSteamCatalog(db: MgcDatabase): Promise<{
   for (let offset = 0; offset < candidates.length; offset += batchSize) {
     const batch = candidates.slice(offset, offset + batchSize)
     const appIds = batch.map((game) => game.appId)
-    const [enById, zhById] = await Promise.all([
-      loadBrowseDetails(appIds, 'english', tagNames),
-      loadBrowseDetails(appIds, 'schinese', tagNames),
-    ])
+    let enById: Map<number, SteamAppDetails | null>
+    let zhById: Map<number, SteamAppDetails | null>
+    try {
+      enById = await loadBrowseDetails(appIds, 'english', tagNames)
+      zhById = await loadBrowseDetails(appIds, 'schinese', tagNames)
+    } catch (error) {
+      failedBatches++
+      processed += batch.length
+      console.warn(
+        `batch ${offset}-${offset + batch.length} skipped after retries:`,
+        error instanceof Error ? error.message : error,
+      )
+      await sleep(2000)
+      continue
+    }
 
     const now = new Date()
     const updates: Array<{
@@ -434,10 +448,17 @@ export async function syncSteamCatalog(db: MgcDatabase): Promise<{
 
       const matched = bySteamId.get(chart.appId) ?? byName.get(normalizeName(en.name ?? chart.name))
       if (matched) {
-        const aliases = mergeAliases(matched.aliases, [en.name, zh?.name, chart.name])
-        updates.push({ id: matched.id, appId: chart.appId, players: currentPlayers, aliases, en, zh })
-        matched.aliases = aliases
-        if (!hasLocalization.has(matched.id)) {
+        const needsBackfill = !hasLocalization.has(matched.id)
+        const needsDetailUpdate = !matched.coverUrl || matched.steamAppId == null
+        const needsPlayerUpdate = matched.currentPlayers !== currentPlayers
+        if (needsDetailUpdate || needsPlayerUpdate) {
+          const aliases = mergeAliases(matched.aliases, [en.name, zh?.name, chart.name])
+          updates.push({ id: matched.id, appId: chart.appId, players: currentPlayers, aliases, en, zh })
+          matched.aliases = aliases
+          matched.steamAppId = chart.appId
+          matched.currentPlayers = currentPlayers
+        }
+        if (needsBackfill) {
           backfills.push({
             gameId: matched.id,
             name: en.name ?? chart.name,
@@ -543,6 +564,8 @@ export async function syncSteamCatalog(db: MgcDatabase): Promise<{
           name: row.name,
           aliases: row.aliases,
           steamAppId: row.chart.appId,
+          coverUrl: row.en.header_image ?? null,
+          currentPlayers: row.currentPlayers,
           featured: false,
         })
         byName.set(normalizeName(row.name), {
@@ -551,6 +574,8 @@ export async function syncSteamCatalog(db: MgcDatabase): Promise<{
           name: row.name,
           aliases: row.aliases,
           steamAppId: row.chart.appId,
+          coverUrl: row.en.header_image ?? null,
+          currentPlayers: row.currentPlayers,
           featured: false,
         })
         hasLocalization.add(gameId)
@@ -562,9 +587,9 @@ export async function syncSteamCatalog(db: MgcDatabase): Promise<{
     for (const row of backfills) hasLocalization.add(row.gameId)
 
     console.log(
-      `progress ${processed}/${candidates.length} imported=${imported} updated=${updatedExisting} skipped=${skipped}`,
+      `progress ${processed}/${candidates.length} imported=${imported} updated=${updatedExisting} skipped=${skipped} failedBatches=${failedBatches}`,
     )
-    await sleep(150)
+    await sleep(400)
   }
 
   return { candidates: candidates.length, imported, updatedExisting, skipped }
