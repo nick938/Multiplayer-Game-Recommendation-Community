@@ -14,6 +14,9 @@ const nextConfig = {
   serverExternalPackages: ['@electric-sql/pglite'],
   // Keep the build self-contained (no Google Fonts — plan §45).
   images: { unoptimized: true },
+  experimental: {
+    agentUpgrade: 'security' as const,
+  },
 }
 
 export default withNextIntl(nextConfig)
