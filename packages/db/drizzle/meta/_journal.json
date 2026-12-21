@@ -8,6 +8,20 @@
       "when": 1789183046066,
       "tag": "0000_kind_lady_ursula",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797825658559,
+      "tag": "0001_sharp_jackpot",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797834952661,
+      "tag": "0002_illegal_hex",
+      "breakpoints": true
     }
   ]
 }

@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "generate": "drizzle-kit generate",
     "embed": "node scripts/embed-migrations.mjs",
-    "seed": "tsx src/seed/main.ts"
+    "seed": "tsx src/seed/main.ts",
+    "sync:steam": "tsx src/steam/main.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.8",

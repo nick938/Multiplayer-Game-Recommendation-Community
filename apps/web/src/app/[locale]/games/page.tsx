@@ -1,7 +1,8 @@
 import { getTranslations } from 'next-intl/server'
-import { getDb, loadCatalog } from '@mgc/db'
+import { getDb, listGames } from '@mgc/db'
 import { PLATFORM_IDS, GENRE_IDS, type PlatformId, type GenreId } from '@mgc/domain'
 import { GameCard } from '@/components/game-card'
+import { Link } from '@/i18n/navigation'
 export const dynamic = 'force-dynamic'
 
 interface SearchParams {
@@ -10,6 +11,7 @@ interface SearchParams {
   g?: string
   players?: string
   crossplay?: string
+  page?: string
 }
 
 export default async function GamesPage({
@@ -24,24 +26,35 @@ export default async function GamesPage({
   const t = await getTranslations('games')
 
   const { db } = await getDb()
-  const catalog = await loadCatalog(db, locale)
-
-  const q = (sp.q ?? '').trim().toLowerCase()
-  const platform = sp.p as PlatformId | undefined
-  const genre = sp.g as GenreId | undefined
+  const platform = PLATFORM_IDS.includes(sp.p as PlatformId) ? (sp.p as PlatformId) : undefined
+  const genre = GENRE_IDS.includes(sp.g as GenreId) ? (sp.g as GenreId) : undefined
   const players = sp.players ? Number(sp.players) : null
   const crossplayOnly = sp.crossplay === '1'
+  const page = sp.page ? Number(sp.page) : 1
 
-  const filtered = catalog
-    .filter((entry) => {
-      if (q && !(`${entry.name} ${entry.displayName}`.toLowerCase().includes(q))) return false
-      if (platform && !entry.platforms.includes(platform)) return false
-      if (genre && !entry.genres.includes(genre)) return false
-      if (players != null && (entry.coop?.maxOnlinePlayers ?? 0) < players) return false
-      if (crossplayOnly && !entry.crossplay.some((rule) => rule.status === 'SUPPORTED')) return false
-      return true
-    })
-    .sort((a, b) => b.popularity - a.popularity)
+  const result = await listGames(db, locale, {
+    q: sp.q,
+    platform,
+    genre,
+    players: players != null && Number.isFinite(players) ? players : undefined,
+    crossplayOnly,
+    page: Number.isFinite(page) ? page : 1,
+  })
+
+  const totalPages = Math.max(1, Math.ceil(result.total / result.pageSize))
+  const query = new URLSearchParams()
+  if (sp.q) query.set('q', sp.q)
+  if (platform) query.set('p', platform)
+  if (genre) query.set('g', genre)
+  if (sp.players) query.set('players', sp.players)
+  if (crossplayOnly) query.set('crossplay', '1')
+
+  const pageHref = (nextPage: number) => {
+    const next = new URLSearchParams(query)
+    if (nextPage > 1) next.set('page', String(nextPage))
+    const qs = next.toString()
+    return qs ? `/games?${qs}` : '/games'
+  }
 
   return (
     <div className="space-y-6">
@@ -86,17 +99,37 @@ export default async function GamesPage({
         <button type="submit" className="rounded-xl bg-emerald-500 px-4 py-2 font-medium text-emerald-950">
           {t('all')}
         </button>
-        <span className="ml-auto text-zinc-500">{t('count', { count: filtered.length })}</span>
+        <span className="ml-auto text-zinc-500">{t('count', { count: result.total })}</span>
       </form>
 
-      {filtered.length === 0 ? (
+      {result.entries.length === 0 ? (
         <p className="py-16 text-center text-zinc-400">{t('empty')}</p>
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {filtered.map((entry) => (
+          {result.entries.map((entry) => (
             <GameCard key={entry.id} entry={entry} />
           ))}
         </div>
+      )}
+
+      {totalPages > 1 && (
+        <nav className="flex items-center justify-center gap-3 text-sm">
+          {result.page > 1 ? (
+            <Link href={pageHref(result.page - 1)} className="rounded-xl border border-white/15 px-3 py-2 hover:bg-white/5">
+              {t('prev')}
+            </Link>
+          ) : (
+            <span className="rounded-xl border border-white/5 px-3 py-2 text-zinc-600">{t('prev')}</span>
+          )}
+          <span className="text-zinc-500">{t('page', { page: result.page, pages: totalPages })}</span>
+          {result.page < totalPages ? (
+            <Link href={pageHref(result.page + 1)} className="rounded-xl border border-white/15 px-3 py-2 hover:bg-white/5">
+              {t('next')}
+            </Link>
+          ) : (
+            <span className="rounded-xl border border-white/5 px-3 py-2 text-zinc-600">{t('next')}</span>
+          )}
+        </nav>
       )}
     </div>
   )

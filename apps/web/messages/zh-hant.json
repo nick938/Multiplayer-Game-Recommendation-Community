@@ -25,7 +25,7 @@
     "step2Body": "跨平台資料按平台對儲存，不是一個布林值。你們玩不到的遊戲會被直接排除，而不是排在後面。",
     "step3Title": "給理由，不只是清單",
     "step3Body": "每一條推薦都解釋為什麼合適——以及需要注意什麼。",
-    "statGames": "精選遊戲",
+    "statGames": "遊戲",
     "statCrossplayRules": "跨平台事實",
     "statAccuracy": "準確優先"
   },
@@ -92,7 +92,10 @@
     "filterCrossplay": "僅跨平台",
     "all": "全部",
     "count": "{count} 款遊戲",
-    "empty": "沒有符合篩選條件的遊戲。"
+    "empty": "沒有符合篩選條件的遊戲。",
+    "prev": "上一頁",
+    "next": "下一頁",
+    "page": "第 {page} / {pages} 頁"
   },
   "game": {
     "coopInfo": "連線資訊",
@@ -145,7 +148,25 @@
     "communication": "溝通需求",
     "of10": "{score}/10",
     "editorTag": "編輯評估",
-    "communityTag": "社群評分"
+    "communityTag": "社群評分",
+    "currentPlayers": "目前 {count} 人在玩",
+    "steamDetails": "商店詳情",
+    "free": "免費遊玩",
+    "price": "價格",
+    "systems": "支援系統",
+    "controller": "手把支援",
+    "languages": "支援語言",
+    "recommendations": "Steam 評論數",
+    "achievements": "成就數",
+    "dlc": "DLC 數量",
+    "requiredAge": "年齡分級",
+    "website": "官方網站",
+    "steamPage": "Steam 商店",
+    "screenshots": "遊戲截圖",
+    "systemRequirements": "系統需求",
+    "minimum": "最低配備",
+    "recommended": "建議配備",
+    "comingSoon": "即將推出"
   },
   "platform": {
     "pc": "PC",

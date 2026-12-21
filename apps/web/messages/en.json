@@ -25,7 +25,7 @@
     "step2Body": "Per-platform-pair crossplay data — not a boolean. Games your group can't join together are eliminated, not down-ranked.",
     "step3Title": "Get reasons, not just a list",
     "step3Body": "Every recommendation explains why it fits — and what to watch out for.",
-    "statGames": "curated games",
+    "statGames": "games",
     "statCrossplayRules": "crossplay facts",
     "statAccuracy": "accuracy first"
   },
@@ -92,7 +92,10 @@
     "filterCrossplay": "Crossplay only",
     "all": "All",
     "count": "{count} games",
-    "empty": "No games match these filters."
+    "empty": "No games match these filters.",
+    "prev": "Previous",
+    "next": "Next",
+    "page": "Page {page} / {pages}"
   },
   "game": {
     "coopInfo": "Co-op facts",
@@ -145,7 +148,25 @@
     "communication": "Communication",
     "of10": "{score}/10",
     "editorTag": "Editor estimate",
-    "communityTag": "Community"
+    "communityTag": "Community",
+    "currentPlayers": "{count} playing now",
+    "steamDetails": "Store details",
+    "free": "Free to play",
+    "price": "Price",
+    "systems": "Operating systems",
+    "controller": "Controller support",
+    "languages": "Supported languages",
+    "recommendations": "Steam reviews",
+    "achievements": "Achievements",
+    "dlc": "DLC",
+    "requiredAge": "Age rating",
+    "website": "Official site",
+    "steamPage": "Steam Store",
+    "screenshots": "Screenshots",
+    "systemRequirements": "System requirements",
+    "minimum": "Minimum",
+    "recommended": "Recommended",
+    "comingSoon": "Coming soon"
   },
   "platform": {
     "pc": "PC",

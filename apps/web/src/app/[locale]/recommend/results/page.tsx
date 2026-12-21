@@ -40,7 +40,7 @@ export default async function RecommendResultsPage({
   const prefs = parsed.prefs
 
   const { db } = await getDb()
-  const catalog = await loadCatalog(db, locale)
+  const catalog = await loadCatalog(db, locale, { includeDescriptions: false })
   const candidates = catalog.map(toGameCandidate).filter((c) => c != null)
   const output = recommend(candidates, prefs, { limit: 12 })
 

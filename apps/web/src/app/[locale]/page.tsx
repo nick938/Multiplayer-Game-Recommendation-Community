@@ -1,5 +1,5 @@
 import { getTranslations } from 'next-intl/server'
-import { getDb, loadCatalog } from '@mgc/db'
+import { getDb, getCatalogStats, loadFeaturedGames } from '@mgc/db'
 import { Link } from '@/i18n/navigation'
 import { GameCard } from '@/components/game-card'
 import { MonetizationSlot } from '@/components/monetization-slot'
@@ -11,9 +11,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
   const t = await getTranslations('home')
 
   const { db } = await getDb()
-  const catalog = await loadCatalog(db, locale)
-  const featured = catalog.filter((entry) => entry.featured).slice(0, 8)
-  const crossplayFacts = catalog.reduce((sum, entry) => sum + entry.crossplay.length, 0)
+  const [stats, featured] = await Promise.all([getCatalogStats(db), loadFeaturedGames(db, locale, 8)])
 
   return (
     <div className="space-y-14">
@@ -36,11 +34,11 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
         </div>
         <dl className="mx-auto mt-10 grid max-w-md grid-cols-3 gap-4 text-sm text-zinc-400">
           <div>
-            <dt className="text-2xl font-bold text-zinc-100">{catalog.length}</dt>
+            <dt className="text-2xl font-bold text-zinc-100">{stats.games}</dt>
             <dd>{t('statGames')}</dd>
           </div>
           <div>
-            <dt className="text-2xl font-bold text-zinc-100">{crossplayFacts}</dt>
+            <dt className="text-2xl font-bold text-zinc-100">{stats.crossplayFacts}</dt>
             <dd>{t('statCrossplayRules')}</dd>
           </div>
           <div>

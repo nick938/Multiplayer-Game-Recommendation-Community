@@ -1,5 +1,5 @@
 import { getTranslations } from 'next-intl/server'
-import { getDb, loadCatalog, type CatalogEntry } from '@mgc/db'
+import { getDb, loadGameBySlug, loadGameIndex, type CatalogEntry } from '@mgc/db'
 import { Link } from '@/i18n/navigation'
 
 export const dynamic = 'force-dynamic'
@@ -18,26 +18,29 @@ export default async function ComparePage({
   const { a, b } = await searchParams
   const t = await getTranslations('compare')
 
-  const { db } = await loadDb()
-  const catalog = await loadCatalog(db, locale)
-  const bySlug = new Map(catalog.map((entry) => [entry.slug, entry]))
-  const gameA = bySlug.get(a ?? DEFAULT_A) ?? bySlug.get(DEFAULT_A)
-  const gameB = bySlug.get(b ?? DEFAULT_B) ?? bySlug.get(DEFAULT_B)
+  const { db } = await getDb()
+  const [index, gameA, gameB] = await Promise.all([
+    loadGameIndex(db, locale),
+    loadGameBySlug(db, locale, a || DEFAULT_A),
+    loadGameBySlug(db, locale, b || DEFAULT_B),
+  ])
+  const fallbackA = gameA ?? (await loadGameBySlug(db, locale, DEFAULT_A))
+  const fallbackB = gameB ?? (await loadGameBySlug(db, locale, DEFAULT_B))
 
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-bold">{t('title')}</h1>
 
       <form className="flex flex-wrap items-center gap-2 text-sm">
-        <GameSelect name="a" entries={catalog} value={gameA?.slug} label={t('pickA')} />
+        <GameSelect name="a" entries={index} value={fallbackA?.slug} label={t('pickA')} />
         <span className="text-zinc-500">vs</span>
-        <GameSelect name="b" entries={catalog} value={gameB?.slug} label={t('pickB')} />
+        <GameSelect name="b" entries={index} value={fallbackB?.slug} label={t('pickB')} />
         <button type="submit" className="rounded-xl bg-emerald-500 px-4 py-2 font-medium text-emerald-950">
           {t('title')}
         </button>
       </form>
 
-      {gameA && gameB && <CompareTable a={gameA} b={gameB} />}
+      {fallbackA && fallbackB && <CompareTable a={fallbackA} b={fallbackB} />}
     </div>
   )
 }
@@ -49,7 +52,7 @@ function GameSelect({
   label,
 }: {
   name: string
-  entries: CatalogEntry[]
+  entries: Array<{ slug: string; displayName: string }>
   value?: string
   label: string
 }) {
@@ -58,15 +61,13 @@ function GameSelect({
       name={name}
       defaultValue={value}
       aria-label={label}
-      className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2"
+      className="max-w-xs rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2"
     >
-      {[...entries]
-        .sort((x, y) => x.displayName.localeCompare(y.displayName))
-        .map((entry) => (
-          <option key={entry.slug} value={entry.slug} className="bg-zinc-900">
-            {entry.displayName}
-          </option>
-        ))}
+      {entries.map((entry) => (
+        <option key={entry.slug} value={entry.slug} className="bg-zinc-900">
+          {entry.displayName}
+        </option>
+      ))}
     </select>
   )
 }
@@ -151,8 +152,4 @@ function bool(value: boolean | undefined, t: Awaited<ReturnType<typeof getTransl
 function tri(value: boolean | null | undefined, t: Awaited<ReturnType<typeof getTranslations<'compare'>>>): string {
   if (value == null) return t('partial')
   return value ? t('yes') : t('no')
-}
-
-async function loadDb() {
-  return getDb()
 }

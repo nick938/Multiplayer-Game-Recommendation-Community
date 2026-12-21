@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
-import { getDb, loadCatalog, getReviews, getUserGameStatuses, getGameIdBySlug, type CatalogEntry } from '@mgc/db'
+import { getDb, loadGameBySlug, getReviews, getUserGameStatuses, getGameIdBySlug, type CatalogEntry } from '@mgc/db'
 import { currentUser } from '@/lib/session'
 import { getRuntimeConfig } from '@mgc/config'
 import { CrossplayMatrix } from '@/components/crossplay-matrix'
@@ -20,8 +20,7 @@ interface Props {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { locale, slug } = await params
   const { db } = await getDb()
-  const catalog = await loadCatalog(db, locale)
-  const entry = catalog.find((game) => game.slug === slug)
+  const entry = await loadGameBySlug(db, locale, slug)
   if (!entry) return {}
   return {
     title: `${entry.displayName} — crossplay / co-op / players`,
@@ -40,8 +39,7 @@ export default async function GameDetailPage({ params }: Props) {
   const t = await getTranslations()
   const { db } = await getDb()
 
-  const catalog = await loadCatalog(db, locale)
-  const entry = catalog.find((game) => game.slug === slug)
+  const entry = await loadGameBySlug(db, locale, slug)
   if (!entry) notFound()
 
   const user = await currentUser()
@@ -58,19 +56,36 @@ export default async function GameDetailPage({ params }: Props) {
   return (
     <article className="space-y-8">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start">
-        <div
-          className="grid h-28 w-full shrink-0 place-items-center rounded-2xl text-3xl font-black text-black/50 sm:w-44"
-          style={{
-            background: `linear-gradient(135deg, oklch(0.72 0.14 ${entry.coverHue}), oklch(0.55 0.16 ${(entry.coverHue + 60) % 360}))`,
-          }}
-        >
-          {entry.name.slice(0, 2).toUpperCase()}
-        </div>
+        {entry.coverUrl ?? entry.iconUrl ? (
+          <div className="h-28 w-full shrink-0 overflow-hidden rounded-2xl bg-white/[0.04] sm:w-52">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={entry.coverUrl ?? entry.iconUrl!}
+              alt={entry.displayName}
+              className="h-full w-full object-cover"
+            />
+          </div>
+        ) : (
+          <div
+            className="grid h-28 w-full shrink-0 place-items-center rounded-2xl text-3xl font-black text-black/50 sm:w-44"
+            style={{
+              background: `linear-gradient(135deg, oklch(0.72 0.14 ${entry.coverHue}), oklch(0.55 0.16 ${(entry.coverHue + 60) % 360}))`,
+            }}
+          >
+            {entry.name.slice(0, 2).toUpperCase()}
+          </div>
+        )}
         <div className="min-w-0">
           <h1 className="text-3xl font-bold tracking-tight">{entry.displayName}</h1>
           <p className="mt-1 text-sm text-zinc-500">
-            {entry.developer}
-            {entry.releaseYear ? ` · ${entry.releaseYear}` : ''}
+            {(entry.developers.length > 0 ? entry.developers.join(', ') : entry.developer) || null}
+            {entry.releaseDate
+              ? ` · ${entry.releaseDate}`
+              : entry.releaseYear
+                ? ` · ${entry.releaseYear}`
+                : ''}
+            {entry.comingSoon ? ` · ${t('game.comingSoon')}` : ''}
+            {entry.currentPlayers != null ? ` · ${t('game.currentPlayers', { count: entry.currentPlayers })}` : ''}
           </p>
           {entry.shortDescription && <p className="mt-3 max-w-2xl text-zinc-300">{entry.shortDescription}</p>}
           <div className="mt-3 flex flex-wrap gap-1.5 text-xs text-zinc-400">
@@ -135,6 +150,35 @@ export default async function GameDetailPage({ params }: Props) {
         <h2 className="font-semibold">{t('game.groupSizeRatings')}</h2>
         <GroupSizeBars entry={entry} />
       </section>
+
+      <StoreDetailsSection entry={entry} />
+
+      {entry.screenshots.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="font-semibold">{t('game.screenshots')}</h2>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {entry.screenshots.slice(0, 8).map((shot, idx) => (
+              <a
+                key={shot.id ?? shot.full}
+                href={shot.full}
+                target="_blank"
+                rel="noreferrer"
+                className="overflow-hidden rounded-xl border border-white/10 bg-white/[0.03]"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={shot.thumbnail}
+                  alt={`${entry.displayName} ${idx + 1}`}
+                  loading="lazy"
+                  className="aspect-video w-full object-cover transition hover:scale-105"
+                />
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {entry.systemRequirements && <SystemRequirementsSection req={entry.systemRequirements} />}
 
       <section className="space-y-3">
         <h2 className="font-semibold">{t('game.reviews')}</h2>
@@ -220,6 +264,125 @@ async function GroupSizeBars({ entry }: { entry: CatalogEntry }) {
         )
       })}
     </div>
+  )
+}
+
+async function StoreDetailsSection({ entry }: { entry: CatalogEntry }) {
+  const t = await getTranslations()
+  const rows: Array<[string, string]> = []
+  const priceText = entry.isFree
+    ? t('game.free')
+    : entry.price
+      ? entry.price.final === 0
+        ? t('game.free')
+        : `${entry.price.finalFormatted ?? `${entry.price.currency} ${(entry.price.final / 100).toFixed(2)}`}${entry.price.discountPercent > 0 ? ` (-${entry.price.discountPercent}%)` : ''}`
+      : null
+  if (priceText) rows.push([t('game.price'), priceText])
+  const devs = entry.developers.length > 0 ? entry.developers.join(', ') : entry.developer
+  if (devs) rows.push([t('game.developers'), devs])
+  const pubs = entry.publishers.length > 0 ? entry.publishers.join(', ') : entry.publisher
+  if (pubs) rows.push([t('game.publisher'), pubs])
+  if (entry.releaseDate) rows.push([t('game.released'), entry.releaseDate])
+  if (entry.supportedPlatforms.length > 0) {
+    const labelMap: Record<string, string> = { windows: 'Windows', mac: 'macOS', linux: 'Linux' }
+    rows.push([t('game.systems'), entry.supportedPlatforms.map((p) => labelMap[p] ?? p).join(' · ')])
+  }
+  if (entry.controllerSupport) rows.push([t('game.controller'), entry.controllerSupport])
+  if (entry.steamRecommendations != null) {
+    rows.push([t('game.recommendations'), entry.steamRecommendations.toLocaleString()])
+  }
+  if (entry.achievementsCount != null && entry.achievementsCount > 0) {
+    rows.push([t('game.achievements'), String(entry.achievementsCount)])
+  }
+  if (entry.dlcCount != null && entry.dlcCount > 0) {
+    rows.push([t('game.dlc'), String(entry.dlcCount)])
+  }
+  if (entry.requiredAge != null && entry.requiredAge > 0) {
+    rows.push([t('game.requiredAge'), `${entry.requiredAge}+`])
+  }
+
+  const hasLinks = Boolean(entry.website || entry.steamAppId)
+  if (rows.length === 0 && !entry.supportedLanguages && !hasLinks) return null
+
+  return (
+    <section className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">{t('game.steamDetails')}</h2>
+        <div className="flex flex-wrap gap-3 text-xs">
+          {entry.website && (
+            <a className="text-emerald-400 underline underline-offset-4 hover:text-emerald-300" href={entry.website} target="_blank" rel="noreferrer">
+              {t('game.website')}
+            </a>
+          )}
+          {entry.steamAppId && (
+            <a
+              className="text-emerald-400 underline underline-offset-4 hover:text-emerald-300"
+              href={`https://store.steampowered.com/app/${entry.steamAppId}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {t('game.steamPage')}
+            </a>
+          )}
+        </div>
+      </div>
+      {rows.length > 0 && (
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
+          {rows.map(([label, value]) => (
+            <div key={label} className="flex flex-col border-b border-white/5 pb-1.5">
+              <dt className="text-xs text-zinc-500">{label}</dt>
+              <dd className="text-zinc-200">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {entry.supportedLanguages && (
+        <p className="text-xs leading-relaxed text-zinc-400">
+          <span className="text-zinc-500">{t('game.languages')}: </span>
+          {entry.supportedLanguages}
+        </p>
+      )}
+    </section>
+  )
+}
+
+async function SystemRequirementsSection({
+  req,
+}: {
+  req: NonNullable<CatalogEntry['systemRequirements']>
+}) {
+  const t = await getTranslations()
+  const entries: Array<{ os: string; info: { minimum?: string; recommended?: string } }> = []
+  if (req.pc?.minimum || req.pc?.recommended) entries.push({ os: 'Windows', info: req.pc })
+  if (req.mac?.minimum || req.mac?.recommended) entries.push({ os: 'macOS', info: req.mac })
+  if (req.linux?.minimum || req.linux?.recommended) entries.push({ os: 'Linux', info: req.linux })
+  if (entries.length === 0) return null
+
+  return (
+    <section className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+      <h2 className="font-semibold">{t('game.systemRequirements')}</h2>
+      <div className="space-y-4">
+        {entries.map(({ os, info }) => (
+          <div key={os} className="space-y-2">
+            <h3 className="text-xs font-medium uppercase tracking-wide text-zinc-400">{os}</h3>
+            <div className="grid gap-3 md:grid-cols-2">
+              {info.minimum && (
+                <div className="rounded-xl border border-white/5 bg-black/20 p-3 text-xs leading-relaxed text-zinc-400">
+                  <div className="mb-1 font-medium text-zinc-300">{t('game.minimum')}</div>
+                  <p className="whitespace-pre-line">{info.minimum}</p>
+                </div>
+              )}
+              {info.recommended && (
+                <div className="rounded-xl border border-white/5 bg-black/20 p-3 text-xs leading-relaxed text-zinc-400">
+                  <div className="mb-1 font-medium text-zinc-300">{t('game.recommended')}</div>
+                  <p className="whitespace-pre-line">{info.recommended}</p>
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
   )
 }
 

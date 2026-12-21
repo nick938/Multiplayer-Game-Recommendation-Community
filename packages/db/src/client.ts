@@ -89,6 +89,7 @@ export async function createDb(): Promise<DbHandle> {
       prepare: false,
       fetch_types: false,
       onnotice: () => {},
+      connection: { statement_timeout: 60_000 },
     })
     return {
       db: drizzlePostgresJs(client, { schema }) as MgcDatabase,

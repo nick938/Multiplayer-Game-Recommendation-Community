@@ -25,7 +25,7 @@
     "step2Body": "크로스플레이는 플랫폼 쌍별로 기록합니다. 불리언 값이 아니에요. 함께 못 하는 게임은 순위를 낮추는 게 아니라 제외합니다.",
     "step3Title": "이유와 함께",
     "step3Body": "모든 추천에는 '왜 맞는지'——그리고 주의할 점까지 설명이 붙습니다.",
-    "statGames": "엄선된 게임",
+    "statGames": "게임",
     "statCrossplayRules": "크로스플레이 팩트",
     "statAccuracy": "정확성 우선"
   },
@@ -92,7 +92,10 @@
     "filterCrossplay": "크로스플레이만",
     "all": "전체",
     "count": "{count}개 게임",
-    "empty": "필터에 맞는 게임이 없습니다."
+    "empty": "필터에 맞는 게임이 없습니다.",
+    "prev": "이전",
+    "next": "다음",
+    "page": "{page} / {pages} 페이지"
   },
   "game": {
     "coopInfo": "Co-op 정보",
@@ -145,7 +148,25 @@
     "communication": "소통 필요도",
     "of10": "{score}/10",
     "editorTag": "편집부 추정",
-    "communityTag": "커뮤니티"
+    "communityTag": "커뮤니티",
+    "currentPlayers": "현재 {count}명 플레이 중",
+    "steamDetails": "스토어 상세",
+    "free": "무료 플레이",
+    "price": "가격",
+    "systems": "지원 OS",
+    "controller": "컨트롤러 지원",
+    "languages": "지원 언어",
+    "recommendations": "Steam 리뷰 수",
+    "achievements": "도전 과제",
+    "dlc": "DLC 수",
+    "requiredAge": "연령 등급",
+    "website": "공식 사이트",
+    "steamPage": "Steam 스토어",
+    "screenshots": "스크린샷",
+    "systemRequirements": "시스템 요구 사양",
+    "minimum": "최소 사양",
+    "recommended": "권장 사양",
+    "comingSoon": "출시 예정"
   },
   "platform": {
     "pc": "PC",

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type {
   CoopProfile,
@@ -10,12 +10,19 @@ import type {
 } from '@mgc/domain'
 import type { MgcDatabase } from './client'
 import * as t from './schema'
+import type {
+  GameContentDescriptors,
+  GameMovie,
+  GamePriceInfo,
+  GameScreenshot,
+  GameSteamTag,
+  GameSystemRequirements,
+} from './schema'
 
 /**
- * Data access for the MVP catalog size (≤ a few hundred games): load the
- * whole published catalog with relations and aggregates, then filter/score in
- * the app. At 1,000+ games this moves to SQL filtering + a search provider
- * (Meilisearch per plan §46) — the GameCandidate shape won't change.
+ * Catalog reads. Listing pages filter in SQL and load one page of relations;
+ * recommendation still scores the published set in process, but skips long
+ * descriptions so a Steam-scale catalog stays inside Worker memory.
  */
 
 /** Localization fallback: requested → zh-hans (for zh-hant) → en. */
@@ -39,16 +46,46 @@ export interface CatalogEntry {
   id: number
   slug: string
   name: string
+  aliases: string[]
   /** Localized name when available (game.name otherwise). */
   displayName: string
   shortDescription: string | null
   description: string | null
+  supportedLanguages: string | null
   releaseYear: number | null
+  releaseDate: string | null
+  comingSoon: boolean | null
   developer: string | null
+  developers: string[]
   publisher: string | null
+  publishers: string[]
   popularity: number
   coverHue: number
+  iconUrl: string | null
+  coverUrl: string | null
+  backgroundUrl: string | null
+  screenshots: GameScreenshot[]
+  movies: GameMovie[]
+  isFree: boolean | null
+  price: GamePriceInfo | null
+  requiredAge: number | null
+  controllerSupport: string | null
+  supportedPlatforms: string[]
+  website: string | null
+  supportUrl: string | null
+  supportEmail: string | null
+  metacriticScore: number | null
+  metacriticUrl: string | null
+  steamRecommendations: number | null
+  achievementsCount: number | null
+  dlcCount: number | null
+  steamCategories: GameSteamTag[]
+  steamGenres: GameSteamTag[]
+  systemRequirements: GameSystemRequirements | null
+  contentDescriptors: GameContentDescriptors | null
   featured: boolean
+  steamAppId: number | null
+  currentPlayers: number | null
   platforms: PlatformId[]
   genres: GenreId[]
   tags: TagId[]
@@ -75,10 +112,27 @@ async function withRetry<T>(fn: () => Promise<T>, attempts = 2): Promise<T> {
   throw lastError
 }
 
-export async function loadCatalog(db: MgcDatabase, locale: string): Promise<CatalogEntry[]> {
+export interface LoadCatalogOptions {
+  gameIds?: number[]
+  /** When false, skip long descriptions to keep recommendation payloads small. */
+  includeDescriptions?: boolean
+}
+
+export async function loadCatalog(
+  db: MgcDatabase,
+  locale: string,
+  options: LoadCatalogOptions = {},
+): Promise<CatalogEntry[]> {
+  if (options.gameIds && options.gameIds.length === 0) return []
+
   const chain = localizationChain(locale)
   const platformsA = alias(t.platforms, 'pa')
   const platformsB = alias(t.platforms, 'pb')
+  const includeDescriptions = options.includeDescriptions !== false
+  const gameFilter = options.gameIds
+    ? and(eq(t.games.published, true), inArray(t.games.id, options.gameIds))
+    : eq(t.games.published, true)
+  const idFilter = options.gameIds
 
   const [gameRows, locRows, platformRows, genreRows, tagRows, crossplayRows, crossSaveRows, ratingAgg, groupAgg] =
     await Promise.all([
@@ -88,18 +142,59 @@ export async function loadCatalog(db: MgcDatabase, locale: string): Promise<Cata
           id: t.games.id,
           slug: t.games.slug,
           name: t.games.name,
+          aliases: t.games.aliases,
           releaseYear: t.games.releaseYear,
+          releaseDate: t.games.releaseDate,
+          comingSoon: t.games.comingSoon,
           developer: t.games.developer,
+          developers: t.games.developers,
           publisher: t.games.publisher,
+          publishers: t.games.publishers,
           popularity: t.games.popularity,
           coverHue: t.games.coverHue,
+          iconUrl: t.games.iconUrl,
+          coverUrl: t.games.coverUrl,
+          backgroundUrl: includeDescriptions ? t.games.backgroundUrl : sql<string | null>`null`,
+          screenshots: includeDescriptions
+            ? t.games.screenshots
+            : sql<GameScreenshot[]>`'[]'::jsonb`,
+          movies: includeDescriptions
+            ? t.games.movies
+            : sql<GameMovie[]>`'[]'::jsonb`,
+          isFree: t.games.isFree,
+          price: t.games.price,
+          requiredAge: t.games.requiredAge,
+          controllerSupport: t.games.controllerSupport,
+          supportedPlatforms: t.games.supportedPlatforms,
+          website: includeDescriptions ? t.games.website : sql<string | null>`null`,
+          supportUrl: includeDescriptions ? t.games.supportUrl : sql<string | null>`null`,
+          supportEmail: includeDescriptions ? t.games.supportEmail : sql<string | null>`null`,
+          metacriticScore: t.games.metacriticScore,
+          metacriticUrl: includeDescriptions ? t.games.metacriticUrl : sql<string | null>`null`,
+          steamRecommendations: t.games.steamRecommendations,
+          achievementsCount: t.games.achievementsCount,
+          dlcCount: t.games.dlcCount,
+          steamCategories: includeDescriptions
+            ? t.games.steamCategories
+            : sql<GameSteamTag[]>`'[]'::jsonb`,
+          steamGenres: includeDescriptions
+            ? t.games.steamGenres
+            : sql<GameSteamTag[]>`'[]'::jsonb`,
+          systemRequirements: includeDescriptions
+            ? t.games.systemRequirements
+            : sql<GameSystemRequirements | null>`null`,
+          contentDescriptors: includeDescriptions
+            ? t.games.contentDescriptors
+            : sql<GameContentDescriptors | null>`null`,
           featured: t.games.featured,
           editorRating: t.games.editorRating,
+          steamAppId: t.games.steamAppId,
+          currentPlayers: t.games.currentPlayers,
           coop: t.gameCoopProfiles,
         })
         .from(t.games)
         .leftJoin(t.gameCoopProfiles, eq(t.gameCoopProfiles.gameId, t.games.id))
-        .where(eq(t.games.published, true))
+        .where(gameFilter)
         .orderBy(asc(t.games.name))
       ),
       withRetry(() =>
@@ -109,28 +204,40 @@ export async function loadCatalog(db: MgcDatabase, locale: string): Promise<Cata
           locale: t.gameLocalizations.locale,
           name: t.gameLocalizations.name,
           shortDescription: t.gameLocalizations.shortDescription,
-          description: t.gameLocalizations.description,
+          description: includeDescriptions
+            ? t.gameLocalizations.description
+            : sql<string | null>`null`,
+          supportedLanguages: includeDescriptions
+            ? t.gameLocalizations.supportedLanguages
+            : sql<string | null>`null`,
         })
         .from(t.gameLocalizations)
-        .where(inArray(t.gameLocalizations.locale, chain))
+        .where(
+          idFilter
+            ? and(inArray(t.gameLocalizations.locale, chain), inArray(t.gameLocalizations.gameId, idFilter))
+            : inArray(t.gameLocalizations.locale, chain),
+        )
       ),
       withRetry(() =>
         db
         .select({ gameId: t.gamePlatforms.gameId, slug: t.platforms.slug })
         .from(t.gamePlatforms)
         .innerJoin(t.platforms, eq(t.platforms.id, t.gamePlatforms.platformId))
+        .where(idFilter ? inArray(t.gamePlatforms.gameId, idFilter) : undefined)
       ),
       withRetry(() =>
         db
         .select({ gameId: t.gameGenres.gameId, slug: t.genres.slug })
         .from(t.gameGenres)
         .innerJoin(t.genres, eq(t.genres.id, t.gameGenres.genreId))
+        .where(idFilter ? inArray(t.gameGenres.gameId, idFilter) : undefined)
       ),
       withRetry(() =>
         db
         .select({ gameId: t.gameTags.gameId, slug: t.tags.slug })
         .from(t.gameTags)
         .innerJoin(t.tags, eq(t.tags.id, t.gameTags.tagId))
+        .where(idFilter ? inArray(t.gameTags.gameId, idFilter) : undefined)
       ),
       withRetry(() =>
         db
@@ -144,12 +251,17 @@ export async function loadCatalog(db: MgcDatabase, locale: string): Promise<Cata
         .from(t.crossplayRules)
         .innerJoin(platformsA, eq(platformsA.id, t.crossplayRules.platformAId))
         .innerJoin(platformsB, eq(platformsB.id, t.crossplayRules.platformBId))
+        .where(idFilter ? inArray(t.crossplayRules.gameId, idFilter) : undefined)
       ),
       withRetry(() =>
         db
         .select({ gameId: t.crossSaveRules.gameId })
         .from(t.crossSaveRules)
-        .where(eq(t.crossSaveRules.supported, true))
+        .where(
+          idFilter
+            ? and(eq(t.crossSaveRules.supported, true), inArray(t.crossSaveRules.gameId, idFilter))
+            : eq(t.crossSaveRules.supported, true),
+        )
       ),
       withRetry(() =>
         db
@@ -159,6 +271,7 @@ export async function loadCatalog(db: MgcDatabase, locale: string): Promise<Cata
           count: sql<number>`count(*)::int`,
         })
         .from(t.ratings)
+        .where(idFilter ? inArray(t.ratings.gameId, idFilter) : undefined)
         .groupBy(t.ratings.gameId)
       ),
       withRetry(() =>
@@ -170,6 +283,7 @@ export async function loadCatalog(db: MgcDatabase, locale: string): Promise<Cata
           count: sql<number>`count(*)::int`,
         })
         .from(t.groupSizeRatings)
+        .where(idFilter ? inArray(t.groupSizeRatings.gameId, idFilter) : undefined)
         .groupBy(t.groupSizeRatings.gameId, t.groupSizeRatings.groupSize)
       ),
     ])
@@ -225,15 +339,45 @@ export async function loadCatalog(db: MgcDatabase, locale: string): Promise<Cata
       id: row.id,
       slug: row.slug,
       name: row.name,
+      aliases: row.aliases ?? [],
       displayName: loc?.name ?? row.name,
       shortDescription: loc?.shortDescription ?? null,
       description: loc?.description ?? null,
+      supportedLanguages: loc?.supportedLanguages ?? null,
       releaseYear: row.releaseYear,
+      releaseDate: row.releaseDate ?? null,
+      comingSoon: row.comingSoon ?? null,
       developer: row.developer,
+      developers: row.developers ?? [],
       publisher: row.publisher,
+      publishers: row.publishers ?? [],
       popularity: row.popularity,
       coverHue: row.coverHue,
+      iconUrl: row.iconUrl ?? null,
+      coverUrl: row.coverUrl ?? null,
+      backgroundUrl: row.backgroundUrl ?? null,
+      screenshots: row.screenshots ?? [],
+      movies: row.movies ?? [],
+      isFree: row.isFree ?? null,
+      price: row.price ?? null,
+      requiredAge: row.requiredAge ?? null,
+      controllerSupport: row.controllerSupport ?? null,
+      supportedPlatforms: row.supportedPlatforms ?? [],
+      website: row.website ?? null,
+      supportUrl: row.supportUrl ?? null,
+      supportEmail: row.supportEmail ?? null,
+      metacriticScore: row.metacriticScore ?? null,
+      metacriticUrl: row.metacriticUrl ?? null,
+      steamRecommendations: row.steamRecommendations ?? null,
+      achievementsCount: row.achievementsCount ?? null,
+      dlcCount: row.dlcCount ?? null,
+      steamCategories: row.steamCategories ?? [],
+      steamGenres: row.steamGenres ?? [],
+      systemRequirements: row.systemRequirements ?? null,
+      contentDescriptors: row.contentDescriptors ?? null,
       featured: row.featured,
+      steamAppId: row.steamAppId ?? null,
+      currentPlayers: row.currentPlayers ?? null,
       platforms: [...(platformsByGame.get(row.id) ?? [])].sort((a, b) => platformOrder(a) - platformOrder(b)),
       genres: [...(genresByGame.get(row.id) ?? [])],
       tags: [...(tagsByGame.get(row.id) ?? [])],
@@ -303,6 +447,158 @@ export async function getGameIdBySlug(db: MgcDatabase, slug: string): Promise<nu
   return row?.id ?? null
 }
 
+export async function loadGameBySlug(
+  db: MgcDatabase,
+  locale: string,
+  slug: string,
+): Promise<CatalogEntry | null> {
+  const id = await getGameIdBySlug(db, slug)
+  if (id == null) return null
+  const [entry] = await loadCatalog(db, locale, { gameIds: [id] })
+  return entry ?? null
+}
+
+export async function getCatalogStats(db: MgcDatabase): Promise<{ games: number; crossplayFacts: number }> {
+  const [[gameRow], [ruleRow]] = await Promise.all([
+    db.select({ games: sql<number>`count(*)::int` }).from(t.games).where(eq(t.games.published, true)),
+    db.select({ facts: sql<number>`count(*)::int` }).from(t.crossplayRules),
+  ])
+  return { games: gameRow?.games ?? 0, crossplayFacts: ruleRow?.facts ?? 0 }
+}
+
+export async function loadFeaturedGames(db: MgcDatabase, locale: string, limit = 8): Promise<CatalogEntry[]> {
+  const rows = await db
+    .select({ id: t.games.id })
+    .from(t.games)
+    .where(and(eq(t.games.published, true), eq(t.games.featured, true)))
+    .orderBy(desc(t.games.popularity), asc(t.games.name))
+    .limit(limit)
+  return loadCatalog(db, locale, { gameIds: rows.map((row) => row.id), includeDescriptions: false })
+}
+
+export interface GameIndexEntry {
+  slug: string
+  displayName: string
+}
+
+export async function loadGameIndex(db: MgcDatabase, locale: string): Promise<GameIndexEntry[]> {
+  const chain = localizationChain(locale)
+  const rows = await db
+    .select({
+      slug: t.games.slug,
+      name: t.games.name,
+      locName: t.gameLocalizations.name,
+      locale: t.gameLocalizations.locale,
+    })
+    .from(t.games)
+    .leftJoin(
+      t.gameLocalizations,
+      and(eq(t.gameLocalizations.gameId, t.games.id), inArray(t.gameLocalizations.locale, chain)),
+    )
+    .where(eq(t.games.published, true))
+    .orderBy(asc(t.games.name))
+
+  const best = new Map<string, GameIndexEntry & { locale: string | null }>()
+  for (const row of rows) {
+    const current = best.get(row.slug)
+    if (!current || (row.locale && chain.indexOf(row.locale) < chain.indexOf(current.locale ?? ''))) {
+      best.set(row.slug, {
+        slug: row.slug,
+        displayName: row.locName ?? row.name,
+        locale: row.locale,
+      })
+    }
+  }
+  return [...best.values()]
+    .map(({ slug, displayName }) => ({ slug, displayName }))
+    .sort((a, b) => a.displayName.localeCompare(b.displayName))
+}
+
+export interface GameListFilters {
+  q?: string
+  platform?: PlatformId
+  genre?: GenreId
+  players?: number
+  crossplayOnly?: boolean
+  page?: number
+  pageSize?: number
+}
+
+export async function listGames(
+  db: MgcDatabase,
+  locale: string,
+  filters: GameListFilters,
+): Promise<{ entries: CatalogEntry[]; total: number; page: number; pageSize: number }> {
+  const pageSize = Math.min(Math.max(filters.pageSize ?? 24, 1), 48)
+  const page = Math.max(filters.page ?? 1, 1)
+  const chain = localizationChain(locale)
+  const conditions = [eq(t.games.published, true)]
+
+  const q = filters.q?.trim()
+  if (q) {
+    const pattern = `%${q.replace(/[%_]/g, '\\$&')}%`
+    conditions.push(
+      or(
+        ilike(t.games.name, pattern),
+        sql`${t.games.aliases}::text ilike ${pattern}`,
+        sql`exists (
+          select 1 from ${t.gameLocalizations}
+          where ${t.gameLocalizations.gameId} = ${t.games.id}
+            and ${t.gameLocalizations.locale} in (${sql.join(chain.map((localeCode) => sql`${localeCode}`), sql`, `)})
+            and ${t.gameLocalizations.name} ilike ${pattern}
+        )`,
+      )!,
+    )
+  }
+  if (filters.platform) {
+    conditions.push(sql`exists (
+      select 1 from ${t.gamePlatforms}
+      inner join ${t.platforms} on ${t.platforms.id} = ${t.gamePlatforms.platformId}
+      where ${t.gamePlatforms.gameId} = ${t.games.id} and ${t.platforms.slug} = ${filters.platform}
+    )`)
+  }
+  if (filters.genre) {
+    conditions.push(sql`exists (
+      select 1 from ${t.gameGenres}
+      inner join ${t.genres} on ${t.genres.id} = ${t.gameGenres.genreId}
+      where ${t.gameGenres.gameId} = ${t.games.id} and ${t.genres.slug} = ${filters.genre}
+    )`)
+  }
+  if (filters.players != null && Number.isFinite(filters.players)) {
+    conditions.push(sql`exists (
+      select 1 from ${t.gameCoopProfiles}
+      where ${t.gameCoopProfiles.gameId} = ${t.games.id}
+        and ${t.gameCoopProfiles.maxOnlinePlayers} >= ${filters.players}
+    )`)
+  }
+  if (filters.crossplayOnly) {
+    conditions.push(sql`exists (
+      select 1 from ${t.crossplayRules}
+      where ${t.crossplayRules.gameId} = ${t.games.id}
+        and ${t.crossplayRules.status} = 'SUPPORTED'
+    )`)
+  }
+
+  const where = and(...conditions)
+  const [countRow] = await db.select({ total: sql<number>`count(*)::int` }).from(t.games).where(where)
+  const total = countRow?.total ?? 0
+  const idRows = await db
+    .select({ id: t.games.id })
+    .from(t.games)
+    .where(where)
+    .orderBy(desc(t.games.popularity), asc(t.games.name))
+    .limit(pageSize)
+    .offset((page - 1) * pageSize)
+
+  const entries = await loadCatalog(db, locale, {
+    gameIds: idRows.map((row) => row.id),
+    includeDescriptions: false,
+  })
+  const order = new Map(idRows.map((row, index) => [row.id, index]))
+  entries.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
+  return { entries, total, page, pageSize }
+}
+
 export interface ReviewRow {
   id: number
   author: string
@@ -345,11 +641,15 @@ export async function getUserGameStatuses(db: MgcDatabase, userId: string) {
 
 /** Games in the signed-in user's library, joined with catalog data. */
 export async function getUserLibrary(db: MgcDatabase, userId: string, locale: string) {
-  const catalog = await loadCatalog(db, locale)
-  const statuses = new Map((await getUserGameStatuses(db, userId)).map((s) => [s.gameId, s.status]))
+  const statuses = await getUserGameStatuses(db, userId)
+  const catalog = await loadCatalog(db, locale, {
+    gameIds: statuses.map((row) => row.gameId),
+    includeDescriptions: false,
+  })
+  const statusByGame = new Map(statuses.map((s) => [s.gameId, s.status]))
   return catalog
-    .filter((entry) => statuses.has(entry.id))
-    .map((entry) => ({ entry, status: statuses.get(entry.id)! }))
+    .filter((entry) => statusByGame.has(entry.id))
+    .map((entry) => ({ entry, status: statusByGame.get(entry.id)! }))
 }
 
 const PLATFORM_ORDER: PlatformId[] = ['pc', 'ps5', 'ps4', 'xbox-series', 'xbox-one', 'switch']

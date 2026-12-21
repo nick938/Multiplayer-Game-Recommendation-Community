@@ -25,7 +25,7 @@
     "step2Body": "クロスプレイはプラットフォームのペアごとに記録。ブール値ではありません。遊べないゲームは順位を下げるのではなく除外します。",
     "step3Title": "理由付きの結果",
     "step3Body": "すべての推薦に「なぜ合うか」——そして注意点も。",
-    "statGames": "厳選ゲーム",
+    "statGames": "ゲーム",
     "statCrossplayRules": "クロスプレイ情報",
     "statAccuracy": "正確さ最優先"
   },
@@ -92,7 +92,10 @@
     "filterCrossplay": "クロスプレイのみ",
     "all": "すべて",
     "count": "{count}本",
-    "empty": "条件に合うゲームがありません。"
+    "empty": "条件に合うゲームがありません。",
+    "prev": "前へ",
+    "next": "次へ",
+    "page": "{page} / {pages} ページ"
   },
   "game": {
     "coopInfo": "Co-op情報",
@@ -145,7 +148,25 @@
     "communication": "連携度",
     "of10": "{score}/10",
     "editorTag": "編集部推定",
-    "communityTag": "コミュニティ"
+    "communityTag": "コミュニティ",
+    "currentPlayers": "現在 {count} 人がプレイ中",
+    "steamDetails": "ストア詳細",
+    "free": "無料プレイ",
+    "price": "価格",
+    "systems": "対応OS",
+    "controller": "コントローラー",
+    "languages": "対応言語",
+    "recommendations": "Steam レビュー数",
+    "achievements": "実績数",
+    "dlc": "DLC 数",
+    "requiredAge": "年齢制限",
+    "website": "公式サイト",
+    "steamPage": "Steam ストア",
+    "screenshots": "スクリーンショット",
+    "systemRequirements": "システム要件",
+    "minimum": "最低環境",
+    "recommended": "推奨環境",
+    "comingSoon": "近日公開"
   },
   "platform": {
     "pc": "PC",

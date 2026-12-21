@@ -88,4 +88,12 @@ async function applyMigrations(handle: Awaited<ReturnType<typeof createDb>>): Pr
 }
 
 export { schema }
+export type {
+  GameContentDescriptors,
+  GameMovie,
+  GamePriceInfo,
+  GameScreenshot,
+  GameSteamTag,
+  GameSystemRequirements,
+} from './schema'
 export * from './queries'

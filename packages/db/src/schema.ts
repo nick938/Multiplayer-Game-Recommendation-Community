@@ -69,13 +69,58 @@ export const tags = pgTable('tags', {
 // Games
 // ---------------------------------------------------------------------------
 
+export interface GamePriceInfo {
+  currency: string
+  initial: number
+  final: number
+  discountPercent: number
+  initialFormatted?: string
+  finalFormatted?: string
+}
+
+export interface GameScreenshot {
+  id?: number
+  thumbnail: string
+  full: string
+}
+
+export interface GameMovie {
+  id?: number
+  name: string
+  thumbnail: string
+  webm?: string
+  mp4?: string
+  highlight?: boolean
+}
+
+export interface GameSystemRequirements {
+  pc?: { minimum?: string; recommended?: string }
+  mac?: { minimum?: string; recommended?: string }
+  linux?: { minimum?: string; recommended?: string }
+}
+
+export interface GameSteamTag {
+  id: string | number
+  description: string
+}
+
+export interface GameContentDescriptors {
+  ids: number[]
+  notes: string | null
+}
+
 export const games = pgTable('games', {
   id: serial('id').primaryKey(),
   slug: text('slug').notNull().unique(),
   name: text('name').notNull(),
+  aliases: jsonb('aliases').$type<string[]>().notNull().default([]),
   releaseYear: integer('release_year'),
+  releaseDate: text('release_date'),
+  comingSoon: boolean('coming_soon'),
   developer: text('developer'),
+  developers: jsonb('developers').$type<string[]>().notNull().default([]),
   publisher: text('publisher'),
+  publishers: jsonb('publishers').$type<string[]>().notNull().default([]),
   /** 0–100, editor-assigned popularity used as a ranking tie-break. */
   popularity: integer('popularity').notNull().default(0),
   /**
@@ -84,10 +129,37 @@ export const games = pgTable('games', {
    * presented as community consensus (plan §24: accuracy beats volume).
    */
   editorRating: real('editor_rating'),
-  /** Hue for the generated gradient cover — we don't hotlink copyrighted art. */
+  /** Hue for the generated gradient cover — fallback when no store artwork is present. */
   coverHue: integer('cover_hue').notNull().default(220),
+  iconUrl: text('icon_url'),
+  coverUrl: text('cover_url'),
+  backgroundUrl: text('background_url'),
+  screenshots: jsonb('screenshots').$type<GameScreenshot[]>().notNull().default([]),
+  movies: jsonb('movies').$type<GameMovie[]>().notNull().default([]),
+  isFree: boolean('is_free'),
+  price: jsonb('price').$type<GamePriceInfo | null>(),
+  requiredAge: integer('required_age'),
+  controllerSupport: text('controller_support'),
+  supportedPlatforms: jsonb('supported_platforms').$type<string[]>().notNull().default([]),
+  website: text('website'),
+  supportUrl: text('support_url'),
+  supportEmail: text('support_email'),
+  metacriticScore: integer('metacritic_score'),
+  metacriticUrl: text('metacritic_url'),
+  steamRecommendations: integer('steam_recommendations'),
+  achievementsCount: integer('achievements_count'),
+  dlcCount: integer('dlc_count'),
+  steamCategories: jsonb('steam_categories').$type<GameSteamTag[]>().notNull().default([]),
+  steamGenres: jsonb('steam_genres').$type<GameSteamTag[]>().notNull().default([]),
+  systemRequirements: jsonb('system_requirements').$type<GameSystemRequirements | null>(),
+  contentDescriptors: jsonb('content_descriptors').$type<GameContentDescriptors | null>(),
   published: boolean('published').notNull().default(true),
   featured: boolean('featured').notNull().default(false),
+  /** Steam application id when this row was imported or matched from Steam. */
+  steamAppId: integer('steam_app_id').unique(),
+  /** Last observed concurrent players on Steam; used as the activity signal. */
+  currentPlayers: integer('current_players'),
+  steamSyncedAt: timestamp('steam_synced_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
@@ -103,6 +175,7 @@ export const gameLocalizations = pgTable(
     name: text('name'),
     shortDescription: text('short_description'),
     description: text('description'),
+    supportedLanguages: text('supported_languages'),
     seoTitle: text('seo_title'),
   },
   (t) => [unique('game_localizations_game_locale').on(t.gameId, t.locale)],

@@ -19,7 +19,8 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "db:generate": "pnpm --filter @mgc/db generate",
     "db:embed": "pnpm --filter @mgc/db embed",
-    "db:seed": "pnpm --filter @mgc/db seed"
+    "db:seed": "pnpm --filter @mgc/db seed",
+    "db:sync-steam": "pnpm --filter @mgc/db sync:steam"
   },
   "devDependencies": {
     "typescript": "^5.9.2"

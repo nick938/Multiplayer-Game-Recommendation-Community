@@ -1,0 +1,571 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { and, eq } from 'drizzle-orm'
+import { GENRE_IDS, PLATFORM_FAMILIES, PLATFORM_IDS, TAG_IDS } from '@mgc/domain'
+import type { MgcDatabase } from '../client'
+import * as t from '../schema'
+import { fetchJson, fetchText, mapPool, sleep } from './http'
+import {
+  coopFromDetails,
+  detailsFromBrowse,
+  editorRatingFromDetails,
+  extractSteamDetailFields,
+  extractSupportedLanguages,
+  hueFromAppId,
+  isMultiplayer,
+  mapGenres,
+  mapTags,
+  mergeAliases,
+  parseReleaseYear,
+  popularityFromPlayers,
+  slugify,
+  stripHtml,
+  type SteamAppDetails,
+  type SteamBrowseItem,
+} from './map'
+
+const MIN_PLAYERS = 2
+const CACHE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.steam-cache')
+
+interface ChartGame {
+  appId: number
+  name: string
+  currentPlayers: number
+}
+
+interface StoreSearchResponse {
+  success: number
+  results_html: string
+  total_count: number
+}
+
+interface CurrentPlayersResponse {
+  response?: { player_count?: number; result?: number }
+}
+
+function cachePath(name: string): string {
+  fs.mkdirSync(CACHE_DIR, { recursive: true })
+  return path.join(CACHE_DIR, name)
+}
+
+function readCache<T>(name: string): T | null {
+  const file = cachePath(name)
+  if (!fs.existsSync(file)) return null
+  return JSON.parse(fs.readFileSync(file, 'utf8')) as T
+}
+
+function writeCache(name: string, value: unknown): void {
+  fs.writeFileSync(cachePath(name), JSON.stringify(value))
+}
+
+function decodeHtml(value: string): string {
+  return value
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+}
+
+async function loadActiveChartGames(): Promise<ChartGame[]> {
+  const cached = readCache<ChartGame[]>('charts-active.json')
+  if (cached) return cached
+
+  const games: ChartGame[] = []
+  for (let page = 1; page < 500; page++) {
+    const url = page === 1 ? 'https://steamcharts.com/top' : `https://steamcharts.com/top/p.${page}`
+    const html = await fetchText(url)
+    const rows = [...html.matchAll(/<a href="\/app\/(\d+)">\s*([\s\S]*?)\s*<\/a>[\s\S]*?<td class="num">([0-9,]+)<\/td>/g)]
+    if (rows.length === 0) break
+    let pageMin = Number.POSITIVE_INFINITY
+    for (const row of rows) {
+      const currentPlayers = Number(row[3]!.replace(/,/g, ''))
+      pageMin = Math.min(pageMin, currentPlayers)
+      if (currentPlayers > MIN_PLAYERS) {
+        games.push({
+          appId: Number(row[1]),
+          name: decodeHtml(row[2]!.replace(/<[^>]+>/g, '').trim()),
+          currentPlayers,
+        })
+      }
+    }
+    console.log(`charts page ${page}: kept ${games.length}, pageMin=${pageMin}`)
+    if (pageMin <= MIN_PLAYERS) break
+    await sleep(250)
+  }
+  writeCache('charts-active.json', games)
+  return games
+}
+
+async function loadMultiplayerAppIds(): Promise<Set<number>> {
+  const cached = readCache<number[]>('multiplayer-ids.json')
+  if (cached) return new Set(cached)
+
+  const first = await fetchJson<StoreSearchResponse>(
+    'https://store.steampowered.com/search/results/?query&start=0&count=100&category1=998&category3=1&infinite=1&json=1',
+  )
+  const ids = new Set<number>()
+  const collect = (html: string) => {
+    for (const match of html.matchAll(/data-ds-appid="(\d+)"/g)) ids.add(Number(match[1]))
+  }
+  collect(first.results_html)
+  const total = first.total_count
+  const starts: number[] = []
+  for (let start = 100; start < total; start += 100) starts.push(start)
+  console.log(`steam multiplayer catalog: ${total} apps, ${starts.length + 1} pages`)
+
+  await mapPool(starts, 3, async (start) => {
+    const page = await fetchJson<StoreSearchResponse>(
+      `https://store.steampowered.com/search/results/?query&start=${start}&count=100&category1=998&category3=1&infinite=1&json=1`,
+    )
+    collect(page.results_html)
+    if (start % 1000 === 0) console.log(`store search start=${start}, ids=${ids.size}`)
+    await sleep(200)
+  })
+
+  const list = [...ids]
+  writeCache('multiplayer-ids.json', list)
+  return ids
+}
+
+async function confirmCurrentPlayers(appId: number): Promise<number> {
+  const data = await fetchJson<CurrentPlayersResponse>(
+    `https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid=${appId}`,
+  )
+  return data.response?.player_count ?? 0
+}
+
+interface TagListResponse {
+  response?: { tags?: Array<{ tagid: number; name: string }> }
+}
+
+interface BrowseResponse {
+  response?: { store_items?: SteamBrowseItem[] }
+}
+
+async function loadTagNames(): Promise<Map<number, string>> {
+  const cached = readCache<Array<{ tagid: number; name: string }>>('tag-list.json')
+  if (cached) return new Map(cached.map((tag) => [tag.tagid, tag.name]))
+  const payload = await fetchJson<TagListResponse>(
+    'https://api.steampowered.com/IStoreService/GetTagList/v1/?language=english',
+  )
+  const tags = payload.response?.tags ?? []
+  writeCache('tag-list.json', tags)
+  return new Map(tags.map((tag) => [tag.tagid, tag.name]))
+}
+
+async function loadBrowseDetails(
+  appIds: number[],
+  locale: 'english' | 'schinese',
+  tagNames: Map<number, string>,
+): Promise<Map<number, SteamAppDetails | null>> {
+  const result = new Map<number, SteamAppDetails | null>()
+  const missing: number[] = []
+  for (const appId of appIds) {
+    const cached = readCache<SteamAppDetails | { missing: true }>(`details-${appId}-${locale}.json`)
+    const isRich =
+      cached != null &&
+      ('missing' in cached ||
+        'platforms' in cached ||
+        'is_free' in cached ||
+        'header_image' in cached ||
+        'screenshots' in cached)
+    if (isRich) result.set(appId, 'missing' in cached ? null : cached)
+    else missing.push(appId)
+  }
+  if (missing.length === 0) return result
+
+  const currency = locale === 'schinese' ? 'CNY' : 'USD'
+  const input = {
+    ids: missing.map((appid) => ({ appid })),
+    context: {
+      language: locale,
+      country_code: locale === 'schinese' ? 'CN' : 'US',
+      steam_realm: 1,
+    },
+    data_request: {
+      include_release: true,
+      include_platforms: true,
+      include_basic_info: true,
+      include_tag_count: 15,
+      include_reviews: true,
+      include_full_description: true,
+      include_assets: true,
+      include_screenshots: true,
+      include_trailers: true,
+      include_supported_languages: true,
+      include_links: true,
+    },
+  }
+  const payload = await fetchJson<BrowseResponse>(
+    `https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`,
+  )
+  const byId = new Map((payload.response?.store_items ?? []).map((item) => [item.appid, item]))
+  for (const appId of missing) {
+    const details = detailsFromBrowse(byId.get(appId), tagNames, currency)
+    writeCache(`details-${appId}-${locale}.json`, details ?? { missing: true })
+    result.set(appId, details)
+  }
+  return result
+}
+
+function normalizeName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '')
+}
+
+async function ensureDictionaries(db: MgcDatabase): Promise<{
+  platformId: Map<string, number>
+  genreId: Map<string, number>
+  tagId: Map<string, number>
+}> {
+  for (const [index, slug] of PLATFORM_IDS.entries()) {
+    await db
+      .insert(t.platforms)
+      .values({ slug, family: PLATFORM_FAMILIES[slug], sortOrder: index })
+      .onConflictDoUpdate({ target: t.platforms.slug, set: { family: PLATFORM_FAMILIES[slug], sortOrder: index } })
+  }
+  for (const slug of GENRE_IDS) {
+    await db.insert(t.genres).values({ slug }).onConflictDoNothing({ target: t.genres.slug })
+  }
+  for (const slug of TAG_IDS) {
+    await db.insert(t.tags).values({ slug }).onConflictDoNothing({ target: t.tags.slug })
+  }
+  const platformRows = await db.select({ id: t.platforms.id, slug: t.platforms.slug }).from(t.platforms)
+  const genreRows = await db.select({ id: t.genres.id, slug: t.genres.slug }).from(t.genres)
+  const tagRows = await db.select({ id: t.tags.id, slug: t.tags.slug }).from(t.tags)
+  return {
+    platformId: new Map(platformRows.map((r) => [r.slug, r.id])),
+    genreId: new Map(genreRows.map((r) => [r.slug, r.id])),
+    tagId: new Map(tagRows.map((r) => [r.slug, r.id])),
+  }
+}
+
+interface DictionaryIds {
+  platformId: Map<string, number>
+  genreId: Map<string, number>
+  tagId: Map<string, number>
+}
+
+interface RelationRow {
+  gameId: number
+  en: SteamAppDetails
+  zh: SteamAppDetails | null
+  name: string
+  currentPlayers: number
+  now: Date
+}
+
+async function writeRelations(db: MgcDatabase, dict: DictionaryIds, rows: RelationRow[]): Promise<void> {
+  if (rows.length === 0) return
+  const localizations: Array<typeof t.gameLocalizations.$inferInsert> = []
+  const platforms: Array<typeof t.gamePlatforms.$inferInsert> = []
+  const genres: Array<typeof t.gameGenres.$inferInsert> = []
+  const tags: Array<typeof t.gameTags.$inferInsert> = []
+  const coops: Array<typeof t.gameCoopProfiles.$inferInsert> = []
+  const sources: Array<typeof t.gameSources.$inferInsert> = []
+  const pcId = dict.platformId.get('pc')
+
+  for (const row of rows) {
+    const enShort = stripHtml(row.en.short_description).slice(0, 800)
+    const enLong = stripHtml(row.en.about_the_game || row.en.detailed_description).slice(0, 8000) || enShort
+    const enLangs = extractSupportedLanguages(row.en)
+    const zhName = row.zh?.name || row.name
+    const zhShort = stripHtml(row.zh?.short_description).slice(0, 800) || enShort
+    const zhLong = stripHtml(row.zh?.about_the_game || row.zh?.detailed_description).slice(0, 8000) || enLong
+    const zhLangs = (row.zh ? extractSupportedLanguages(row.zh) : null) ?? enLangs
+    localizations.push(
+      {
+        gameId: row.gameId,
+        locale: 'en',
+        name: row.name,
+        shortDescription: enShort,
+        description: enLong,
+        supportedLanguages: enLangs,
+        seoTitle: `${row.name} — co-op / multiplayer`,
+      },
+      {
+        gameId: row.gameId,
+        locale: 'zh-hans',
+        name: zhName,
+        shortDescription: zhShort,
+        description: zhLong,
+        supportedLanguages: zhLangs,
+        seoTitle: `${zhName} — co-op / multiplayer`,
+      },
+    )
+    if (pcId) platforms.push({ gameId: row.gameId, platformId: pcId })
+    for (const genre of mapGenres(row.en)) {
+      const genreId = dict.genreId.get(genre)
+      if (genreId) genres.push({ gameId: row.gameId, genreId })
+    }
+    for (const tag of mapTags(row.en)) {
+      const tagId = dict.tagId.get(tag)
+      if (tagId) tags.push({ gameId: row.gameId, tagId })
+    }
+    const coop = coopFromDetails(row.en)
+    coops.push({
+      gameId: row.gameId,
+      onlineCoop: coop.onlineCoop,
+      localCoop: coop.localCoop,
+      splitScreen: coop.splitScreen,
+      lan: coop.lan,
+      minOnlinePlayers: coop.minOnlinePlayers,
+      maxOnlinePlayers: coop.maxOnlinePlayers,
+      minLocalPlayers: coop.minLocalPlayers,
+      maxLocalPlayers: coop.maxLocalPlayers,
+      coopCampaign: coop.onlineCoop,
+      dedicatedServer: null,
+      friendPass: false,
+      copiesRequired: 'each_own_copy',
+      sessionLength: coop.sessionLength,
+      intensity: coop.intensity,
+      sourceUrl: `https://store.steampowered.com/app/${row.en.steam_appid}`,
+      verifiedAt: row.now,
+      verifiedBy: 'steam-sync',
+      confidence: 'official',
+    })
+    sources.push({
+      gameId: row.gameId,
+      sourceType: 'store_page',
+      sourceUrl: `https://store.steampowered.com/app/${row.en.steam_appid}`,
+      notes: `Steam sync; current players ${row.currentPlayers}`,
+    })
+  }
+
+  await Promise.all([
+    db.insert(t.gameLocalizations).values(localizations).onConflictDoNothing(),
+    platforms.length ? db.insert(t.gamePlatforms).values(platforms).onConflictDoNothing() : Promise.resolve(),
+    genres.length ? db.insert(t.gameGenres).values(genres).onConflictDoNothing() : Promise.resolve(),
+    tags.length ? db.insert(t.gameTags).values(tags).onConflictDoNothing() : Promise.resolve(),
+    db.insert(t.gameCoopProfiles).values(coops).onConflictDoNothing(),
+    db.insert(t.gameSources).values(sources),
+  ])
+}
+
+export async function syncSteamCatalog(db: MgcDatabase): Promise<{
+  candidates: number
+  imported: number
+  updatedExisting: number
+  skipped: number
+}> {
+  const dict = await ensureDictionaries(db)
+  const [chartGames, multiplayerIds] = await Promise.all([loadActiveChartGames(), loadMultiplayerAppIds()])
+  const candidates = chartGames.filter((game) => multiplayerIds.has(game.appId))
+  console.log(`active chart games=${chartGames.length}, multiplayer intersection=${candidates.length}`)
+
+  const existing = await db
+    .select({
+      id: t.games.id,
+      slug: t.games.slug,
+      name: t.games.name,
+      aliases: t.games.aliases,
+      steamAppId: t.games.steamAppId,
+      featured: t.games.featured,
+    })
+    .from(t.games)
+  const bySteamId = new Map(existing.filter((g) => g.steamAppId != null).map((g) => [g.steamAppId!, g]))
+  const byName = new Map(existing.map((g) => [normalizeName(g.name), g]))
+  const usedSlugs = new Set(existing.map((g) => g.slug))
+  const localizedRows = await db
+    .select({ gameId: t.gameLocalizations.gameId })
+    .from(t.gameLocalizations)
+    .where(eq(t.gameLocalizations.locale, 'en'))
+  const hasLocalization = new Set(localizedRows.map((row) => row.gameId))
+
+  let imported = 0
+  let updatedExisting = 0
+  let skipped = 0
+  let processed = 0
+  const tagNames = await loadTagNames()
+  const batchSize = 40
+
+  for (let offset = 0; offset < candidates.length; offset += batchSize) {
+    const batch = candidates.slice(offset, offset + batchSize)
+    const appIds = batch.map((game) => game.appId)
+    const [enById, zhById] = await Promise.all([
+      loadBrowseDetails(appIds, 'english', tagNames),
+      loadBrowseDetails(appIds, 'schinese', tagNames),
+    ])
+
+    const now = new Date()
+    const updates: Array<{
+      id: number
+      appId: number
+      players: number
+      aliases: string[]
+      en: SteamAppDetails
+      zh: SteamAppDetails | null
+    }> = []
+    const creates: Array<{
+      slug: string
+      name: string
+      aliases: string[]
+      en: SteamAppDetails
+      zh: SteamAppDetails | null
+      chart: ChartGame
+      currentPlayers: number
+    }> = []
+    const backfills: Array<{
+      gameId: number
+      name: string
+      en: SteamAppDetails
+      zh: SteamAppDetails | null
+      currentPlayers: number
+    }> = []
+
+    for (const chart of batch) {
+      const currentPlayers = chart.currentPlayers > MIN_PLAYERS
+        ? chart.currentPlayers
+        : await confirmCurrentPlayers(chart.appId)
+      if (currentPlayers <= MIN_PLAYERS) {
+        skipped++
+        processed++
+        continue
+      }
+
+      const en = enById.get(chart.appId) ?? null
+      const zh = zhById.get(chart.appId) ?? null
+      if (!en || (en.categories && en.categories.length > 0 && !isMultiplayer(en))) {
+        skipped++
+        processed++
+        continue
+      }
+
+      const matched = bySteamId.get(chart.appId) ?? byName.get(normalizeName(en.name ?? chart.name))
+      if (matched) {
+        const aliases = mergeAliases(matched.aliases, [en.name, zh?.name, chart.name])
+        updates.push({ id: matched.id, appId: chart.appId, players: currentPlayers, aliases, en, zh })
+        matched.aliases = aliases
+        if (!hasLocalization.has(matched.id)) {
+          backfills.push({
+            gameId: matched.id,
+            name: en.name ?? chart.name,
+            en,
+            zh,
+            currentPlayers,
+          })
+        }
+        updatedExisting++
+      } else {
+        const name = en.name ?? chart.name
+        const aliases = mergeAliases([], [name, zh?.name, chart.name])
+        let slug = slugify(name, chart.appId)
+        if (usedSlugs.has(slug)) slug = `steam-${chart.appId}`
+        usedSlugs.add(slug)
+        creates.push({ slug, name, aliases, en, zh, chart, currentPlayers })
+      }
+      processed++
+    }
+
+    if (updates.length > 0) {
+      await mapPool(updates, 4, async (row) => {
+        const details = extractSteamDetailFields(row.en, row.zh)
+        await db
+          .update(t.games)
+          .set({
+            steamAppId: row.appId,
+            currentPlayers: row.players,
+            aliases: row.aliases,
+            ...details,
+            steamSyncedAt: now,
+            updatedAt: now,
+          })
+          .where(eq(t.games.id, row.id))
+        const enLangs = extractSupportedLanguages(row.en)
+        const zhLangs = (row.zh ? extractSupportedLanguages(row.zh) : null) ?? enLangs
+        if (enLangs) {
+          await db
+            .update(t.gameLocalizations)
+            .set({ supportedLanguages: enLangs })
+            .where(and(eq(t.gameLocalizations.gameId, row.id), eq(t.gameLocalizations.locale, 'en')))
+        }
+        if (zhLangs) {
+          await db
+            .update(t.gameLocalizations)
+            .set({ supportedLanguages: zhLangs })
+            .where(and(eq(t.gameLocalizations.gameId, row.id), eq(t.gameLocalizations.locale, 'zh-hans')))
+        }
+      })
+    }
+
+    const relationRows: RelationRow[] = backfills.map((row) => ({
+      gameId: row.gameId,
+      en: row.en,
+      zh: row.zh,
+      name: row.name,
+      currentPlayers: row.currentPlayers,
+      now,
+    }))
+
+    if (creates.length > 0) {
+      const inserted = await db
+        .insert(t.games)
+        .values(
+          creates.map((row) => {
+            const details = extractSteamDetailFields(row.en, row.zh)
+            return {
+              slug: row.slug,
+              name: row.name,
+              aliases: row.aliases,
+              releaseYear: parseReleaseYear(row.en.release_date?.date),
+              developer: row.en.developers?.[0] ?? null,
+              publisher: row.en.publishers?.[0] ?? null,
+              popularity: popularityFromPlayers(row.currentPlayers),
+              editorRating: editorRatingFromDetails(row.en),
+              coverHue: hueFromAppId(row.chart.appId),
+              featured: false,
+              published: true,
+              steamAppId: row.chart.appId,
+              currentPlayers: row.currentPlayers,
+              ...details,
+              steamSyncedAt: now,
+            }
+          }),
+        )
+        .returning({ id: t.games.id, steamAppId: t.games.steamAppId })
+
+      const idBySteam = new Map(inserted.map((row) => [row.steamAppId, row.id]))
+      for (const row of creates) {
+        const gameId = idBySteam.get(row.chart.appId)
+        if (!gameId) throw new Error(`Steam import missing id for app ${row.chart.appId}`)
+        relationRows.push({
+          gameId,
+          en: row.en,
+          zh: row.zh,
+          name: row.name,
+          currentPlayers: row.currentPlayers,
+          now,
+        })
+        bySteamId.set(row.chart.appId, {
+          id: gameId,
+          slug: row.slug,
+          name: row.name,
+          aliases: row.aliases,
+          steamAppId: row.chart.appId,
+          featured: false,
+        })
+        byName.set(normalizeName(row.name), {
+          id: gameId,
+          slug: row.slug,
+          name: row.name,
+          aliases: row.aliases,
+          steamAppId: row.chart.appId,
+          featured: false,
+        })
+        hasLocalization.add(gameId)
+        imported++
+      }
+    }
+
+    await writeRelations(db, dict, relationRows)
+    for (const row of backfills) hasLocalization.add(row.gameId)
+
+    console.log(
+      `progress ${processed}/${candidates.length} imported=${imported} updated=${updatedExisting} skipped=${skipped}`,
+    )
+    await sleep(150)
+  }
+
+  return { candidates: candidates.length, imported, updatedExisting, skipped }
+}
