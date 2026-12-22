@@ -473,16 +473,33 @@ export async function syncCatalogToCloudBase(
     }
   }
 
-  // Option A (preferred for WeChat CloudBase): POST batches to syncGames HTTP cloud function
+  // Option A (preferred for WeChat CloudBase): POST byte-capped batches to syncGames HTTP cloud function
   if (syncUrl && syncToken) {
-    const batchSize = 100
+    const maxGames = 100
+    const maxBytes = 85 * 1024
+    const batches: CloudBaseGameDoc[][] = []
+    let cur: CloudBaseGameDoc[] = []
+    let curBytes = 96
+    for (const doc of docs) {
+      const size = Buffer.byteLength(JSON.stringify(doc)) + 1
+      if (cur.length > 0 && (cur.length >= maxGames || curBytes + size > maxBytes)) {
+        batches.push(cur)
+        cur = []
+        curBytes = 96
+      }
+      cur.push(doc)
+      curBytes += size
+    }
+    if (cur.length > 0) batches.push(cur)
+
     let created = 0
     let updated = 0
     let skipped = 0
-    console.log(`[cloudbase http] scope=${scope} total=${docs.length} batchSize=${batchSize}`)
+    let processed = 0
+    console.log(`[cloudbase http] scope=${scope} total=${docs.length} batches=${batches.length} maxBytes=${maxBytes}`)
 
-    for (let offset = 0; offset < docs.length; offset += batchSize) {
-      const batch = docs.slice(offset, offset + batchSize)
+    for (let i = 0; i < batches.length; i++) {
+      const batch = batches[i]!
       const res = await postSyncBatch(syncUrl, syncToken, {
         action: 'upsert',
         scope,
@@ -492,19 +509,29 @@ export async function syncCatalogToCloudBase(
       created += Number(res.created || 0)
       updated += Number(res.updated || 0)
       skipped += Number(res.skipped || 0)
-      if ((offset + batch.length) % 250 === 0 || offset + batch.length === docs.length) {
+      processed += batch.length
+      if ((i + 1) % 10 === 0 || i === batches.length - 1) {
         console.log(
-          `[cloudbase http] progress ${offset + batch.length}/${docs.length} created=${created} updated=${updated} skipped=${skipped}`,
+          `[cloudbase http] batch ${i + 1}/${batches.length} (${processed}/${docs.length}) created=${created} updated=${updated} skipped=${skipped}`,
         )
       }
     }
 
-    const fin = await postSyncBatch(syncUrl, syncToken, {
+    const indexBytes = Buffer.byteLength(indexPayload)
+    const finPayload: Record<string, unknown> = {
       action: 'finalize',
       scope,
       bumpMeta: created > 0 || updated > 0,
-      searchIndex: indexObject,
-    })
+    }
+    if (indexBytes <= 85 * 1024) {
+      finPayload.searchIndex = indexObject
+    } else {
+      console.log(
+        `[cloudbase http] skip inline searchIndex upload (${indexBytes} bytes exceeds gateway limit); DB records synced cleanly`,
+      )
+    }
+
+    const fin = await postSyncBatch(syncUrl, syncToken, finPayload)
     console.log(
       `[cloudbase http] done created=${created} updated=${updated} skipped=${skipped} version=${String(fin.version)} index=${String(fin.cloudIndexPath || cloudIndexPath)}`,
     )
