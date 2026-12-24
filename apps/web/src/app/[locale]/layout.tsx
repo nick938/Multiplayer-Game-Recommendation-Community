@@ -22,6 +22,13 @@ export async function generateMetadata({ params }: Omit<Props, 'children'>): Pro
   return {
     title: `${t('name')} — ${t('tagline')}`,
     description: t('tagline'),
+    icons: {
+      icon: [
+        { url: '/favicon.ico', sizes: '48x48 32x32 16x16' },
+        { url: '/favicon.svg', type: 'image/svg+xml', sizes: 'any' },
+      ],
+      apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+    },
   }
 }
 
