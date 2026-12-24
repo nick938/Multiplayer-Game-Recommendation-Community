@@ -1,6 +1,7 @@
+import { cache } from 'react'
 import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
-import { getDb, loadGameBySlug, getReviews, getUserGameStatuses, getGameIdBySlug, type CatalogEntry } from '@mgc/db'
+import { getDb, loadGameBySlug, getReviews, getUserGameStatuses, type CatalogEntry } from '@mgc/db'
 import { currentUser } from '@/lib/session'
 import { getRuntimeConfig } from '@mgc/config'
 import { CrossplayMatrix } from '@/components/crossplay-matrix'
@@ -8,10 +9,16 @@ import { SaveButtons } from '@/components/save-buttons'
 import { ReviewForm } from '@/components/review-form'
 import { CorrectionForm } from '@/components/correction-form'
 import { MonetizationSlot } from '@/components/monetization-slot'
+import { buildPageMetadata, localizedUrl, safeJsonLd, toHtmlLang } from '@/lib/seo'
 import type { LibraryStatus } from '@/app/actions/games'
 import type { Metadata } from 'next'
 
 export const dynamic = 'force-dynamic'
+
+const getCachedGame = cache(async (locale: string, slug: string) => {
+  const { db } = await getDb()
+  return loadGameBySlug(db, locale, slug)
+})
 
 interface Props {
   params: Promise<{ locale: string; slug: string }>
@@ -19,13 +26,24 @@ interface Props {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { locale, slug } = await params
-  const { db } = await getDb()
-  const entry = await loadGameBySlug(db, locale, slug)
-  if (!entry) return {}
-  return {
-    title: `${entry.displayName} — crossplay / co-op / players`,
-    description: entry.shortDescription ?? undefined,
-  }
+  const entry = await getCachedGame(locale, slug)
+  if (!entry) return { robots: { index: false, follow: false } }
+
+  const seo = await getTranslations({ locale, namespace: 'seo' })
+  const maxPlayers = entry.coop?.maxOnlinePlayers ?? 4
+  const description =
+    entry.shortDescription?.trim() ||
+    entry.description?.trim().slice(0, 160) ||
+    seo('gameDescription', { name: entry.displayName, players: maxPlayers })
+
+  return buildPageMetadata({
+    locale,
+    pathname: `/game/${entry.slug}`,
+    title: seo('gameTitle', { name: entry.displayName }),
+    description,
+    image: entry.coverUrl ?? entry.iconUrl ?? undefined,
+    type: 'website',
+  })
 }
 
 const COPY_KEY: Record<string, string> = {
@@ -39,22 +57,104 @@ export default async function GameDetailPage({ params }: Props) {
   const t = await getTranslations()
   const { db } = await getDb()
 
-  const entry = await loadGameBySlug(db, locale, slug)
+  const entry = await getCachedGame(locale, slug)
   if (!entry) notFound()
 
   const user = await currentUser()
   const features = getRuntimeConfig().features
-  const [reviews, statuses, gameId] = await Promise.all([
+  const [reviews, statuses] = await Promise.all([
     getReviews(db, entry.id),
     user ? getUserGameStatuses(db, user.id) : Promise.resolve([]),
-    getGameIdBySlug(db, slug),
   ])
-  const currentStatus = (statuses.find((s) => s.gameId === gameId)?.status ?? null) as LibraryStatus | null
+  const currentStatus = (statuses.find((s) => s.gameId === entry.id)?.status ?? null) as LibraryStatus | null
 
   const coop = entry.coop
+  const gameUrl = localizedUrl(locale, `/game/${entry.slug}`)
+  const platformLabels = entry.platforms.map((p) => t(`platform.${p}`))
+  const videoGameJsonLd: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'VideoGame',
+    name: entry.displayName,
+    url: gameUrl,
+    inLanguage: toHtmlLang(locale),
+    ...(entry.aliases.length > 0 ? { alternateName: entry.aliases.slice(0, 6) } : {}),
+    ...(entry.shortDescription || entry.description
+      ? { description: entry.shortDescription || entry.description?.slice(0, 300) }
+      : {}),
+    ...(entry.coverUrl ?? entry.iconUrl ? { image: entry.coverUrl ?? entry.iconUrl } : {}),
+    ...(entry.releaseDate
+      ? { datePublished: entry.releaseDate }
+      : entry.releaseYear
+        ? { datePublished: String(entry.releaseYear) }
+        : {}),
+    ...(entry.genres.length > 0 ? { genre: entry.genres.map((g) => t(`genre.${g}`)) } : {}),
+    ...(platformLabels.length > 0 ? { gamePlatform: platformLabels } : {}),
+    ...(entry.developers.length > 0
+      ? { author: entry.developers.map((name) => ({ '@type': 'Organization', name })) }
+      : entry.developer
+        ? { author: { '@type': 'Organization', name: entry.developer } }
+        : {}),
+    ...(entry.publishers.length > 0
+      ? { publisher: entry.publishers.map((name) => ({ '@type': 'Organization', name })) }
+      : entry.publisher
+        ? { publisher: { '@type': 'Organization', name: entry.publisher } }
+        : {}),
+    playMode: [
+      ...(coop?.onlineCoop ? ['CoOp', 'MultiPlayer'] : []),
+      ...(coop?.localCoop || coop?.splitScreen ? ['CoOp'] : []),
+    ].filter((v, i, arr) => arr.indexOf(v) === i),
+    ...(coop && coop.maxOnlinePlayers >= 1
+      ? {
+          numberOfPlayers: {
+            '@type': 'QuantitativeValue',
+            minValue: coop.minOnlinePlayers,
+            maxValue: coop.maxOnlinePlayers,
+          },
+        }
+      : {}),
+    ...(entry.isFree || entry.price
+      ? {
+          offers: {
+            '@type': 'Offer',
+            url: entry.steamAppId ? `https://store.steampowered.com/app/${entry.steamAppId}` : gameUrl,
+            priceCurrency: entry.price?.currency ?? 'USD',
+            price: entry.isFree || entry.price?.final === 0 ? '0' : ((entry.price?.final ?? 0) / 100).toFixed(2),
+            availability: 'https://schema.org/InStock',
+          },
+        }
+      : {}),
+    ...(entry.ratingSource === 'community' && entry.communityRating != null && entry.ratingCount > 0
+      ? {
+          aggregateRating: {
+            '@type': 'AggregateRating',
+            ratingValue: entry.communityRating,
+            bestRating: 10,
+            worstRating: 1,
+            ratingCount: entry.ratingCount,
+          },
+        }
+      : {}),
+    ...(entry.steamAppId ? { sameAs: `https://store.steampowered.com/app/${entry.steamAppId}` } : {}),
+  }
+  const structuredData = [
+    videoGameJsonLd,
+    {
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'CoopFinder', item: localizedUrl(locale, '/') },
+        { '@type': 'ListItem', position: 2, name: t('nav.games'), item: localizedUrl(locale, '/games') },
+        { '@type': 'ListItem', position: 3, name: entry.displayName, item: gameUrl },
+      ],
+    },
+  ]
 
   return (
     <article className="space-y-8">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(structuredData) }}
+      />
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start">
         {entry.coverUrl ?? entry.iconUrl ? (
           <div className="h-28 w-full shrink-0 overflow-hidden rounded-2xl bg-white/[0.04] sm:w-52">

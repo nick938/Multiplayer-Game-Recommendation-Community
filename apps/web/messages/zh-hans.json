@@ -271,5 +271,19 @@
   "footer": {
     "note": "数据带来源、可纠错。为\"今晚玩什么\"的小队而建。",
     "ugcClosed": "社区功能将在合规准备完成后开放。"
+  },
+  "seo": {
+    "homeTitle": "CoopFinder — 联机合作与跨平台游戏推荐社区",
+    "homeDescription": "检索 4,000+ 款联机与合作游戏，按人数、平台、类型和跨平台联机规则精准筛选，帮你的小队找到真正能一起玩的游戏。",
+    "gamesTitle": "联机与合作游戏库",
+    "gamesDescription": "按平台、类型、游玩人数和跨平台联机支持筛选数千款多人合作游戏，查看实时在线人数与价格信息。",
+    "recommendTitle": "联机游戏推荐器",
+    "recommendDescription": "告诉我们你们的人数、平台、单局时长和偏好，30 秒帮你匹配真正能一起玩的多人合作游戏。",
+    "compareTitle": "联机游戏对比",
+    "compareDescription": "并排对比两款联机游戏的跨平台互通情况、最大人数、单局时长、难度、肝度与人数适配评分。",
+    "comparePairTitle": "{a} vs {b} — 联机与跨平台对比",
+    "comparePairDescription": "并排对比《{a}》与《{b}》的跨平台联机规则、最大在线人数、支持平台、单局时长与小队适配评分。",
+    "gameTitle": "{name} — 联机人数、跨平台互通与合作信息",
+    "gameDescription": "查看《{name}》是否支持跨平台联机、在线/本地合作、最大人数（{players} 人）、支持平台、Steam 价格及按人数适配评分。"
   }
 }

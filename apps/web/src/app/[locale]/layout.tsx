@@ -4,6 +4,14 @@ import { notFound } from 'next/navigation'
 import { routing } from '@/i18n/routing'
 import { Header } from '@/components/header'
 import { getRuntimeConfig } from '@mgc/config'
+import {
+  DEFAULT_OG_IMAGE,
+  buildAlternates,
+  getGoogleSiteVerification,
+  getSiteUrl,
+  toHtmlLang,
+  toOgLocale,
+} from '@/lib/seo'
 import type { Metadata } from 'next'
 import '../globals.css'
 
@@ -19,9 +27,55 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: Omit<Props, 'children'>): Promise<Metadata> {
   const { locale } = await params
   const t = await getTranslations({ locale, namespace: 'app' })
+  const seo = await getTranslations({ locale, namespace: 'seo' })
+  const siteUrl = getSiteUrl()
+  const googleVerification = getGoogleSiteVerification()
+  const title = seo('homeTitle')
+  const description = seo('homeDescription')
+
   return {
-    title: `${t('name')} — ${t('tagline')}`,
-    description: t('tagline'),
+    metadataBase: new URL(siteUrl),
+    title: {
+      default: title,
+      template: `%s | ${t('name')}`,
+    },
+    description,
+    applicationName: t('name'),
+    alternates: buildAlternates(locale, '/'),
+    openGraph: {
+      type: 'website',
+      siteName: t('name'),
+      title,
+      description,
+      locale: toOgLocale(locale),
+      images: [
+        {
+          url: DEFAULT_OG_IMAGE,
+          width: 1200,
+          height: 630,
+          type: 'image/png',
+          alt: t('name'),
+        },
+      ],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+      images: [DEFAULT_OG_IMAGE],
+    },
+    robots: {
+      index: true,
+      follow: true,
+      googleBot: {
+        index: true,
+        follow: true,
+        'max-image-preview': 'large',
+        'max-snippet': -1,
+        'max-video-preview': -1,
+      },
+    },
+    ...(googleVerification ? { verification: { google: googleVerification } } : {}),
     icons: {
       icon: [
         { url: '/favicon.ico', sizes: '48x48 32x32 16x16' },
@@ -41,7 +95,7 @@ export default async function LocaleLayout({ children, params }: Props) {
   const { region, features } = getRuntimeConfig()
 
   return (
-    <html lang={locale}>
+    <html lang={toHtmlLang(locale)}>
       <head>
         <link rel="dns-prefetch" href="https://shared.fastly.steamstatic.com" />
         <link rel="preconnect" href="https://shared.fastly.steamstatic.com" crossOrigin="anonymous" />

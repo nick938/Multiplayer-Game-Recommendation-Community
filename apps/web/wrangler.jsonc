@@ -21,7 +21,8 @@
     }
   ],
   "vars": {
-    "DEPLOYMENT_TARGET": "global"
+    "DEPLOYMENT_TARGET": "global",
+    "SITE_URL": "https://coopfinder.sololeveling.top"
   },
   // 显式保留 workers.dev 地址作为备用入口（加了 routes 后 wrangler 默认会关掉它）
   "workers_dev": true,

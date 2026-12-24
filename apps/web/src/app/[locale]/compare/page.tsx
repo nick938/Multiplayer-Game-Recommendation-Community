@@ -1,11 +1,48 @@
 import { getTranslations } from 'next-intl/server'
 import { getDb, loadGameBySlug, loadGameIndex, type CatalogEntry } from '@mgc/db'
 import { Link } from '@/i18n/navigation'
+import { buildPageMetadata, localizedUrl, safeJsonLd } from '@/lib/seo'
+import type { Metadata } from 'next'
 
 export const dynamic = 'force-dynamic'
 
 const DEFAULT_A = 'valheim'
 const DEFAULT_B = 'grounded'
+
+export async function generateMetadata({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ locale: string }>
+  searchParams: Promise<{ a?: string; b?: string }>
+}): Promise<Metadata> {
+  const { locale } = await params
+  const { a, b } = await searchParams
+  const seo = await getTranslations({ locale, namespace: 'seo' })
+  if (a && b && a !== b) {
+    const { db } = await getDb()
+    const [gameA, gameB] = await Promise.all([
+      loadGameBySlug(db, locale, a),
+      loadGameBySlug(db, locale, b),
+    ])
+    if (gameA && gameB) {
+      const qs = new URLSearchParams({ a: gameA.slug, b: gameB.slug }).toString()
+      return buildPageMetadata({
+        locale,
+        pathname: '/compare',
+        queryString: qs,
+        title: seo('comparePairTitle', { a: gameA.displayName, b: gameB.displayName }),
+        description: seo('comparePairDescription', { a: gameA.displayName, b: gameB.displayName }),
+      })
+    }
+  }
+  return buildPageMetadata({
+    locale,
+    pathname: '/compare',
+    title: seo('compareTitle'),
+    description: seo('compareDescription'),
+  })
+}
 
 export default async function ComparePage({
   params,
@@ -17,6 +54,7 @@ export default async function ComparePage({
   const { locale } = await params
   const { a, b } = await searchParams
   const t = await getTranslations('compare')
+  const nav = await getTranslations({ locale, namespace: 'nav' })
 
   const { db } = await getDb()
   const [index, gameA, gameB] = await Promise.all([
@@ -27,8 +65,21 @@ export default async function ComparePage({
   const fallbackA = gameA ?? (await loadGameBySlug(db, locale, DEFAULT_A))
   const fallbackB = gameB ?? (await loadGameBySlug(db, locale, DEFAULT_B))
 
+  const breadcrumb = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'CoopFinder', item: localizedUrl(locale, '/') },
+      { '@type': 'ListItem', position: 2, name: nav('compare'), item: localizedUrl(locale, '/compare') },
+    ],
+  }
+
   return (
     <div className="space-y-6">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(breadcrumb) }}
+      />
       <h1 className="text-2xl font-bold">{t('title')}</h1>
 
       <form className="flex flex-wrap items-center gap-2 text-sm">

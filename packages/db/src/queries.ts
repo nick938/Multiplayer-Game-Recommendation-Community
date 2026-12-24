@@ -685,6 +685,27 @@ export async function listGameCards(
   })
 }
 
+export interface SitemapEntry {
+  slug: string
+  updatedAt: Date
+}
+
+export async function loadSitemapEntries(db: MgcDatabase): Promise<SitemapEntry[]> {
+  return cachedPublic('sitemap-entries', async () => {
+    const rows = await withRetry(() =>
+      db
+        .select({
+          slug: t.games.slug,
+          updatedAt: t.games.updatedAt,
+        })
+        .from(t.games)
+        .where(eq(t.games.published, true))
+        .orderBy(desc(t.games.popularity), asc(t.games.name)),
+    )
+    return rows
+  })
+}
+
 export interface GameIndexEntry {
   slug: string
   displayName: string

@@ -271,5 +271,19 @@
   "footer": {
     "note": "Data is community-verified with sources. Built for groups deciding what to play tonight.",
     "ugcClosed": "Community features open after compliance readiness."
+  },
+  "seo": {
+    "homeTitle": "CoopFinder — Find Co-op & Crossplay Games Your Group Can Actually Play",
+    "homeDescription": "Search 4,000+ co-op and multiplayer games with verified per-platform crossplay rules, player counts, Steam prices, and group-size fit ratings.",
+    "gamesTitle": "Browse Co-op & Multiplayer Games",
+    "gamesDescription": "Filter thousands of co-op and multiplayer games by platform, genre, player count, and crossplay support.",
+    "recommendTitle": "Co-op Game Finder",
+    "recommendDescription": "Answer four quick questions about your group size, platforms, and playstyle to find games everyone can actually play together.",
+    "compareTitle": "Compare Co-op Games",
+    "compareDescription": "Compare two co-op games side by side across crossplay support, max players, session length, difficulty, grind, and group-size fit.",
+    "comparePairTitle": "{a} vs {b} — Co-op & Crossplay Comparison",
+    "comparePairDescription": "Compare {a} and {b} side by side: crossplay rules, player counts, platforms, session length, difficulty, and group fit.",
+    "gameTitle": "{name} — Crossplay, Co-op & Player Count",
+    "gameDescription": "Check whether {name} supports crossplay, online or local co-op, max players ({players}), platforms, pricing, and group-size ratings."
   }
 }

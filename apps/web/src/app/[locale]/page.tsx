@@ -3,18 +3,66 @@ import { getDb, getCatalogStats, loadFeaturedGames } from '@mgc/db'
 import { Link } from '@/i18n/navigation'
 import { GameCard } from '@/components/game-card'
 import { MonetizationSlot } from '@/components/monetization-slot'
+import { buildPageMetadata, getSiteUrl, localizedUrl, safeJsonLd, toHtmlLang } from '@/lib/seo'
+import type { Metadata } from 'next'
 
 export const dynamic = 'force-dynamic'
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>
+}): Promise<Metadata> {
+  const { locale } = await params
+  const seo = await getTranslations({ locale, namespace: 'seo' })
+  return buildPageMetadata({
+    locale,
+    pathname: '/',
+    title: seo('homeTitle'),
+    description: seo('homeDescription'),
+    absoluteTitle: true,
+  })
+}
 
 export default async function HomePage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params
   const t = await getTranslations('home')
+  const seo = await getTranslations({ locale, namespace: 'seo' })
 
   const { db } = await getDb()
   const [stats, featured] = await Promise.all([getCatalogStats(db), loadFeaturedGames(db, locale, 8)])
 
+  const siteUrl = getSiteUrl()
+  const homeUrl = localizedUrl(locale, '/')
+  const structuredData = [
+    {
+      '@context': 'https://schema.org',
+      '@type': 'WebSite',
+      name: 'CoopFinder',
+      url: homeUrl,
+      inLanguage: toHtmlLang(locale),
+      description: seo('homeDescription'),
+      potentialAction: {
+        '@type': 'SearchAction',
+        target: `${localizedUrl(locale, '/games')}?q={search_term_string}`,
+        'query-input': 'required name=search_term_string',
+      },
+    },
+    {
+      '@context': 'https://schema.org',
+      '@type': 'Organization',
+      name: 'CoopFinder',
+      url: siteUrl,
+      logo: `${siteUrl}/apple-touch-icon.png`,
+    },
+  ]
+
   return (
     <div className="space-y-14">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(structuredData) }}
+      />
       <section className="mx-auto max-w-3xl py-10 text-center">
         <h1 className="text-4xl font-bold tracking-tight sm:text-5xl">{t('heroTitle')}</h1>
         <p className="mx-auto mt-4 max-w-xl text-zinc-400">{t('heroSubtitle')}</p>

@@ -4,8 +4,13 @@ import { getDb, getUserLibrary } from '@mgc/db'
 import { currentUser } from '@/lib/session'
 import { GameCard } from '@/components/game-card'
 import { Link } from '@/i18n/navigation'
+import type { Metadata } from 'next'
 
 export const dynamic = 'force-dynamic'
+
+export const metadata: Metadata = {
+  robots: { index: false, follow: false },
+}
 
 export default async function LibraryPage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params

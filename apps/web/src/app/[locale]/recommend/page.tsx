@@ -1,5 +1,22 @@
 import { getTranslations } from 'next-intl/server'
 import { FinderForm } from '@/components/finder-form'
+import { buildPageMetadata } from '@/lib/seo'
+import type { Metadata } from 'next'
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>
+}): Promise<Metadata> {
+  const { locale } = await params
+  const seo = await getTranslations({ locale, namespace: 'seo' })
+  return buildPageMetadata({
+    locale,
+    pathname: '/recommend',
+    title: seo('recommendTitle'),
+    description: seo('recommendDescription'),
+  })
+}
 
 export default async function RecommendPage() {
   const t = await getTranslations('finder')

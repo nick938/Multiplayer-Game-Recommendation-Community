@@ -271,5 +271,19 @@
   "footer": {
     "note": "資料帶來源、可糾錯。為「今晚玩什麼」的小隊而建。",
     "ugcClosed": "社群功能將在合規準備完成後開放。"
+  },
+  "seo": {
+    "homeTitle": "CoopFinder — 連線合作與跨平台遊戲推薦社群",
+    "homeDescription": "檢索 4,000+ 款連線與合作遊戲，依人數、平台、類型與跨平台連線規則精準篩選，幫你的小隊找到真正能一起玩的遊戲。",
+    "gamesTitle": "連線與合作遊戲庫",
+    "gamesDescription": "依平台、類型、遊玩人數與跨平台連線支援篩選數千款多人合作遊戲，查看即時線上人數與價格資訊。",
+    "recommendTitle": "連線遊戲推薦器",
+    "recommendDescription": "告訴我們你們的人數、平台、單場時長與偏好，30 秒幫你配對真正能一起玩的多人合作遊戲。",
+    "compareTitle": "連線遊戲比較",
+    "compareDescription": "並排比較兩款連線遊戲的跨平台互通狀況、最大人數、單場時長、難度、肝度與人數適配評分。",
+    "comparePairTitle": "{a} vs {b} — 連線與跨平台比較",
+    "comparePairDescription": "並排比較《{a}》與《{b}》的跨平台連線規則、最大線上人數、支援平台、單場時長與小隊適配評分。",
+    "gameTitle": "{name} — 連線人數、跨平台互通與合作資訊",
+    "gameDescription": "查看《{name}》是否支援跨平台連線、線上/本機合作、最大人數（{players} 人）、支援平台、Steam 價格及按人數適配評分。"
   }
 }

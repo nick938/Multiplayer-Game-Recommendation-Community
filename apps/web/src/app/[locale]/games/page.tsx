@@ -3,6 +3,9 @@ import { getDb, listGameCards } from '@mgc/db'
 import { PLATFORM_IDS, GENRE_IDS, type PlatformId, type GenreId } from '@mgc/domain'
 import { GameCard } from '@/components/game-card'
 import { Link } from '@/i18n/navigation'
+import { buildPageMetadata, localizedUrl, safeJsonLd } from '@/lib/seo'
+import type { Metadata } from 'next'
+
 export const dynamic = 'force-dynamic'
 
 interface SearchParams {
@@ -12,6 +15,30 @@ interface SearchParams {
   players?: string
   crossplay?: string
   page?: string
+}
+
+export async function generateMetadata({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ locale: string }>
+  searchParams: Promise<SearchParams>
+}): Promise<Metadata> {
+  const { locale } = await params
+  const sp = await searchParams
+  const seo = await getTranslations({ locale, namespace: 'seo' })
+  const hasFilters = Boolean(sp.q || sp.p || sp.g || sp.players || sp.crossplay === '1')
+  const pageNum = sp.page ? Number(sp.page) : 1
+  const validPage = Number.isFinite(pageNum) && pageNum > 1 ? Math.floor(pageNum) : 1
+
+  return buildPageMetadata({
+    locale,
+    pathname: '/games',
+    title: validPage > 1 ? `${seo('gamesTitle')} (${validPage})` : seo('gamesTitle'),
+    description: seo('gamesDescription'),
+    queryString: !hasFilters && validPage > 1 ? `page=${validPage}` : undefined,
+    noindex: hasFilters,
+  })
 }
 
 export default async function GamesPage({
@@ -24,6 +51,8 @@ export default async function GamesPage({
   const { locale } = await params
   const sp = await searchParams
   const t = await getTranslations('games')
+  const nav = await getTranslations({ locale, namespace: 'nav' })
+  const seo = await getTranslations({ locale, namespace: 'seo' })
 
   const { db } = await getDb()
   const platform = PLATFORM_IDS.includes(sp.p as PlatformId) ? (sp.p as PlatformId) : undefined
@@ -56,8 +85,30 @@ export default async function GamesPage({
     return qs ? `/games?${qs}` : '/games'
   }
 
+  const structuredData = [
+    {
+      '@context': 'https://schema.org',
+      '@type': 'CollectionPage',
+      name: seo('gamesTitle'),
+      description: seo('gamesDescription'),
+      url: localizedUrl(locale, '/games'),
+    },
+    {
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'CoopFinder', item: localizedUrl(locale, '/') },
+        { '@type': 'ListItem', position: 2, name: nav('games'), item: localizedUrl(locale, '/games') },
+      ],
+    },
+  ]
+
   return (
     <div className="space-y-6">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(structuredData) }}
+      />
       <h1 className="text-2xl font-bold">{t('title')}</h1>
 
       <form className="flex flex-wrap items-center gap-2 text-sm">

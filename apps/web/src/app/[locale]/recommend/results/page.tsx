@@ -6,8 +6,13 @@ import { decodePreferences, encodePreferences } from '@/lib/finder-params'
 import { MatchReasons } from '@/components/match-reasons'
 import { MonetizationSlot } from '@/components/monetization-slot'
 import { ShareButton } from '@/components/share-button'
+import type { Metadata } from 'next'
 
 export const dynamic = 'force-dynamic'
+
+export const metadata: Metadata = {
+  robots: { index: false, follow: true },
+}
 
 interface SearchParams {
   [key: string]: string | string[] | undefined
