@@ -77,11 +77,127 @@ function decodeHtml(value: string): string {
     .replace(/&gt;/g, '>')
 }
 
+interface SteamChartsRank {
+  rank?: number
+  appid?: number
+  concurrent_in_game?: number
+  peak_in_game?: number
+}
+
+interface SteamChartsResponse {
+  response?: { ranks?: SteamChartsRank[] }
+}
+
+const SUPPLEMENTAL_SEARCH_FEEDS = [
+  { label: 'games-popularnew', query: 'category1=998&category3=1&filter=popularnew', pages: 2 },
+  { label: 'games-topsellers', query: 'category1=998&category3=1&filter=globaltopsellers', pages: 2 },
+  { label: 'demos-popularnew', query: 'category1=10&category3=1&filter=popularnew', pages: 2 },
+  { label: 'demos-released', query: 'category1=10&category3=1&sort_by=Released_DESC', pages: 2 },
+] as const
+
+function extractSearchApps(html: string): Array<{ appId: number; name: string }> {
+  const out: Array<{ appId: number; name: string }> = []
+  const rowPattern = /<a[^>]*data-ds-appid="(\d+)"[^>]*>([\s\S]*?)<\/a>/g
+  for (const match of html.matchAll(rowPattern)) {
+    const appId = Number(match[1])
+    if (!Number.isInteger(appId) || appId <= 0) continue
+    const titleMatch = match[2]!.match(/<span class="title">([\s\S]*?)<\/span>/)
+    const name = titleMatch ? decodeHtml(titleMatch[1]!.replace(/<[^>]+>/g, '').trim()) : `App ${appId}`
+    out.push({ appId, name })
+  }
+  return out
+}
+
+async function mergeOfficialSteamSources(byAppId: Map<number, ChartGame>): Promise<void> {
+  // 1) Official Steam Charts API (catches brand-new high-AppID viral games & demos missed by steamcharts.com)
+  const pendingPlayerCheck = new Map<number, string>()
+  try {
+    const ccu = await fetchJson<SteamChartsResponse>(
+      'https://api.steampowered.com/ISteamChartsService/GetGamesByConcurrentPlayers/v1/',
+      3,
+    )
+    let added = 0
+    for (const rank of ccu.response?.ranks ?? []) {
+      const appId = rank.appid
+      const players = rank.concurrent_in_game ?? 0
+      if (!appId || players <= MIN_PLAYERS) continue
+      const existing = byAppId.get(appId)
+      if (!existing) {
+        byAppId.set(appId, { appId, name: `App ${appId}`, currentPlayers: players })
+        added++
+      } else if (players > existing.currentPlayers) {
+        existing.currentPlayers = players
+      }
+    }
+    console.log(`steam official concurrent chart: ${ccu.response?.ranks?.length ?? 0} ranks, added=${added}`)
+  } catch (error) {
+    console.warn('steam official concurrent chart failed:', error instanceof Error ? error.message : error)
+  }
+
+  try {
+    const mostPlayed = await fetchJson<SteamChartsResponse>(
+      'https://api.steampowered.com/ISteamChartsService/GetMostPlayedGames/v1/',
+      3,
+    )
+    for (const rank of mostPlayed.response?.ranks ?? []) {
+      const appId = rank.appid
+      if (!appId || byAppId.has(appId)) continue
+      pendingPlayerCheck.set(appId, `App ${appId}`)
+    }
+    console.log(`steam official most-played chart: ${mostPlayed.response?.ranks?.length ?? 0} ranks, pending=${pendingPlayerCheck.size}`)
+  } catch (error) {
+    console.warn('steam official most-played chart failed:', error instanceof Error ? error.message : error)
+  }
+
+  // 2) Steam Store official popular/new/top-seller search feeds for multiplayer Games (998) and Demos (10)
+  for (const feed of SUPPLEMENTAL_SEARCH_FEEDS) {
+    try {
+      let queued = 0
+      for (let page = 0; page < feed.pages; page++) {
+        const start = page * 100
+        const data = await fetchJson<StoreSearchResponse>(
+          `https://store.steampowered.com/search/results/?query&start=${start}&count=100&${feed.query}&infinite=1&json=1`,
+          3,
+        )
+        const apps = extractSearchApps(data.results_html ?? '')
+        if (apps.length === 0) break
+        for (const app of apps) {
+          if (byAppId.has(app.appId) || pendingPlayerCheck.has(app.appId)) continue
+          pendingPlayerCheck.set(app.appId, app.name)
+          queued++
+        }
+        if (start + 100 >= data.total_count) break
+        await sleep(200)
+      }
+      console.log(`steam store feed ${feed.label}: queued=${queued}`)
+    } catch (error) {
+      console.warn(`steam store feed ${feed.label} failed:`, error instanceof Error ? error.message : error)
+    }
+  }
+
+  if (pendingPlayerCheck.size === 0) return
+
+  let addedFromSearch = 0
+  await mapPool([...pendingPlayerCheck.entries()], 5, async ([appId, name]) => {
+    try {
+      const players = await confirmCurrentPlayers(appId, 3)
+      if (players > MIN_PLAYERS) {
+        byAppId.set(appId, { appId, name, currentPlayers: players })
+        addedFromSearch++
+      }
+    } catch {
+      // Ignore transient per-app failures for supplemental candidates
+    }
+    await sleep(60)
+  })
+  console.log(`steam supplemental candidates checked=${pendingPlayerCheck.size}, kept=${addedFromSearch}`)
+}
+
 async function loadActiveChartGames(): Promise<ChartGame[]> {
   const cached = readCache<ChartGame[]>('charts-active.json')
   if (cached) return cached
 
-  const games: ChartGame[] = []
+  const byAppId = new Map<number, ChartGame>()
   for (let page = 1; page < 500; page++) {
     const url = page === 1 ? 'https://steamcharts.com/top' : `https://steamcharts.com/top/p.${page}`
     const html = await fetchText(url)
@@ -92,17 +208,23 @@ async function loadActiveChartGames(): Promise<ChartGame[]> {
       const currentPlayers = Number(row[3]!.replace(/,/g, ''))
       pageMin = Math.min(pageMin, currentPlayers)
       if (currentPlayers > MIN_PLAYERS) {
-        games.push({
-          appId: Number(row[1]),
+        const appId = Number(row[1])
+        byAppId.set(appId, {
+          appId,
           name: decodeHtml(row[2]!.replace(/<[^>]+>/g, '').trim()),
           currentPlayers,
         })
       }
     }
-    console.log(`charts page ${page}: kept ${games.length}, pageMin=${pageMin}`)
+    console.log(`charts page ${page}: kept ${byAppId.size}, pageMin=${pageMin}`)
     if (pageMin <= MIN_PLAYERS) break
     await sleep(250)
   }
+
+  // Supplement steamcharts.com with official Steam Charts & Store feeds so new high-AppID games/demos are never missed.
+  await mergeOfficialSteamSources(byAppId)
+
+  const games = [...byAppId.values()].sort((a, b) => b.currentPlayers - a.currentPlayers)
   writeCache('charts-active.json', games)
   return games
 }
@@ -144,9 +266,10 @@ async function loadMultiplayerAppIds(): Promise<Set<number>> {
   return ids
 }
 
-async function confirmCurrentPlayers(appId: number): Promise<number> {
+async function confirmCurrentPlayers(appId: number, attempts = 8): Promise<number> {
   const data = await fetchJson<CurrentPlayersResponse>(
     `https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid=${appId}`,
+    attempts,
   )
   return data.response?.player_count ?? 0
 }
