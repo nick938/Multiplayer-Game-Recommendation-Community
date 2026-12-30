@@ -27,6 +27,15 @@ import {
 
 const MIN_PLAYERS = 2
 const CACHE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.steam-cache')
+/** Bump when category1 / type filters change so stale caches are refreshed once. */
+const MULTIPLAYER_IDS_CACHE_VERSION = 2
+/** Bump when detailsFromBrowse acceptance rules change so cached { missing: true } entries are re-checked. */
+const DETAILS_MISSING_VERSION = 2
+
+interface MultiplayerIdsCache {
+  version: number
+  ids: number[]
+}
 
 interface ChartGame {
   appId: number
@@ -99,33 +108,39 @@ async function loadActiveChartGames(): Promise<ChartGame[]> {
 }
 
 async function loadMultiplayerAppIds(): Promise<Set<number>> {
-  const cached = readCache<number[]>('multiplayer-ids.json')
-  if (cached) return new Set(cached)
+  const cached = readCache<MultiplayerIdsCache | number[]>('multiplayer-ids.json')
+  if (cached && !Array.isArray(cached) && cached.version === MULTIPLAYER_IDS_CACHE_VERSION && Array.isArray(cached.ids)) {
+    return new Set(cached.ids)
+  }
 
-  const first = await fetchJson<StoreSearchResponse>(
-    'https://store.steampowered.com/search/results/?query&start=0&count=100&category1=998&category3=1&infinite=1&json=1',
-  )
   const ids = new Set<number>()
   const collect = (html: string) => {
     for (const match of html.matchAll(/data-ds-appid="(\d+)"/g)) ids.add(Number(match[1]))
   }
-  collect(first.results_html)
-  const total = first.total_count
-  const starts: number[] = []
-  for (let start = 100; start < total; start += 100) starts.push(start)
-  console.log(`steam multiplayer catalog: ${total} apps, ${starts.length + 1} pages`)
 
-  await mapPool(starts, 3, async (start) => {
-    const page = await fetchJson<StoreSearchResponse>(
-      `https://store.steampowered.com/search/results/?query&start=${start}&count=100&category1=998&category3=1&infinite=1&json=1`,
+  // 998 = Games, 10 = Demos; category3=1 = Multi-player
+  for (const category1 of [998, 10]) {
+    const first = await fetchJson<StoreSearchResponse>(
+      `https://store.steampowered.com/search/results/?query&start=0&count=100&category1=${category1}&category3=1&infinite=1&json=1`,
     )
-    collect(page.results_html)
-    if (start % 1000 === 0) console.log(`store search start=${start}, ids=${ids.size}`)
-    await sleep(200)
-  })
+    collect(first.results_html)
+    const total = first.total_count
+    const starts: number[] = []
+    for (let start = 100; start < total; start += 100) starts.push(start)
+    console.log(`steam multiplayer catalog (category1=${category1}): ${total} apps, ${starts.length + 1} pages`)
+
+    await mapPool(starts, 3, async (start) => {
+      const page = await fetchJson<StoreSearchResponse>(
+        `https://store.steampowered.com/search/results/?query&start=${start}&count=100&category1=${category1}&category3=1&infinite=1&json=1`,
+      )
+      collect(page.results_html)
+      if (start % 1000 === 0) console.log(`store search category1=${category1} start=${start}, ids=${ids.size}`)
+      await sleep(200)
+    })
+  }
 
   const list = [...ids]
-  writeCache('multiplayer-ids.json', list)
+  writeCache('multiplayer-ids.json', { version: MULTIPLAYER_IDS_CACHE_VERSION, ids: list } satisfies MultiplayerIdsCache)
   return ids
 }
 
@@ -163,14 +178,15 @@ async function loadBrowseDetails(
   const result = new Map<number, SteamAppDetails | null>()
   const missing: number[] = []
   for (const appId of appIds) {
-    const cached = readCache<SteamAppDetails | { missing: true }>(`details-${appId}-${locale}.json`)
+    const cached = readCache<SteamAppDetails | { missing: true; v?: number }>(`details-${appId}-${locale}.json`)
     const isRich =
       cached != null &&
-      ('missing' in cached ||
-        'platforms' in cached ||
-        'is_free' in cached ||
-        'header_image' in cached ||
-        'screenshots' in cached)
+      ('missing' in cached
+        ? cached.v === DETAILS_MISSING_VERSION
+        : 'platforms' in cached ||
+          'is_free' in cached ||
+          'header_image' in cached ||
+          'screenshots' in cached)
     if (isRich) result.set(appId, 'missing' in cached ? null : cached)
     else missing.push(appId)
   }
@@ -204,7 +220,7 @@ async function loadBrowseDetails(
   const byId = new Map((payload.response?.store_items ?? []).map((item) => [item.appid, item]))
   for (const appId of missing) {
     const details = detailsFromBrowse(byId.get(appId), tagNames, currency)
-    writeCache(`details-${appId}-${locale}.json`, details ?? { missing: true })
+    writeCache(`details-${appId}-${locale}.json`, details ?? { missing: true, v: DETAILS_MISSING_VERSION })
     result.set(appId, details)
   }
   return result
@@ -351,7 +367,14 @@ export async function syncSteamCatalog(db: MgcDatabase): Promise<{
 }> {
   const dict = await ensureDictionaries(db)
   const chartGames = await loadActiveChartGames()
-  const cachedMpIds = readCache<number[]>('multiplayer-ids.json')
+  const rawMpCache = readCache<MultiplayerIdsCache | number[]>('multiplayer-ids.json')
+  const cachedMpIds =
+    rawMpCache &&
+    !Array.isArray(rawMpCache) &&
+    rawMpCache.version === MULTIPLAYER_IDS_CACHE_VERSION &&
+    Array.isArray(rawMpCache.ids)
+      ? rawMpCache.ids
+      : null
   const candidates = cachedMpIds
     ? chartGames.filter((game) => new Set(cachedMpIds).has(game.appId))
     : chartGames

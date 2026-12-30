@@ -230,13 +230,15 @@ export function stripMarkup(input: string | undefined): string {
   return stripHtml(withoutBbcode)
 }
 
+const ALLOWED_APP_TYPES = new Set([0, 1]) // 0 = Game, 1 = Demo (EStoreAppType)
+
 export function detailsFromBrowse(
   item: SteamBrowseItem | undefined,
   tagNames: Map<number, string>,
   currency: 'USD' | 'CNY' = 'CNY',
 ): SteamAppDetails | null {
   if (!item || item.success !== 1 || !item.name || !item.appid) return null
-  if (item.type != null && item.type !== 0) return null
+  if (item.type != null && !ALLOWED_APP_TYPES.has(item.type)) return null
   const categories = (item.categories?.supported_player_categoryids ?? []).map((id) => ({
     id,
     description: PLAYER_CATEGORY_NAMES[id] ?? `category-${id}`,
@@ -320,7 +322,7 @@ export function detailsFromBrowse(
   const website = item.links?.find((link) => link.link_type === 0)?.url ?? undefined
 
   return {
-    type: 'game',
+    type: item.type === 1 ? 'demo' : 'game',
     name: item.name,
     steam_appid: item.appid,
     is_free: item.is_free === true || finalCents === 0,
@@ -439,7 +441,7 @@ export function categorySet(details: SteamAppDetails): Set<string> {
 }
 
 export function isMultiplayer(details: SteamAppDetails): boolean {
-  if (details.type && details.type !== 'game') return false
+  if (details.type && details.type !== 'game' && details.type !== 'demo') return false
   const categories = categorySet(details)
   return [...categories].some(
     (c) =>
